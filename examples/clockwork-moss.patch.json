@@ -1,0 +1,958 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "patch-clockwork-moss",
+  "name": "Clockwork Moss",
+  "presetId": "clockwork-moss",
+  "bpm": 84,
+  "key": "F major pentatonic",
+  "seed": 384073,
+  "nodes": [
+    {
+      "id": "n01",
+      "moduleId": "osc-sine",
+      "x": 40,
+      "y": 40,
+      "params": {
+        "frequency": 174.61411571650194,
+        "volume": -21,
+        "phase": 0
+      }
+    },
+    {
+      "id": "n02",
+      "moduleId": "filter-lowpass",
+      "x": 290,
+      "y": 40,
+      "params": {
+        "frequency": 1600,
+        "q": 0.8,
+        "rolloff": "-12"
+      }
+    },
+    {
+      "id": "n03",
+      "moduleId": "vca",
+      "x": 540,
+      "y": 40,
+      "params": {
+        "gain": 0.75,
+        "smoothing": 0.005
+      }
+    },
+    {
+      "id": "n04",
+      "moduleId": "lfo",
+      "x": 40,
+      "y": 1660,
+      "params": {
+        "frequency": 0.027,
+        "depth": 0.19,
+        "offset": 0.07,
+        "shape": "sine",
+        "phase": 299
+      }
+    },
+    {
+      "id": "n05",
+      "moduleId": "env-ad",
+      "x": 290,
+      "y": 1660,
+      "params": {
+        "attack": 0.042,
+        "decay": 2.2,
+        "peak": 1,
+        "curve": "exponential"
+      }
+    },
+    {
+      "id": "n06",
+      "moduleId": "clock",
+      "x": 540,
+      "y": 1660,
+      "params": {
+        "bpm": 84,
+        "division": 1,
+        "swing": 0,
+        "width": 0.01
+      }
+    },
+    {
+      "id": "n07",
+      "moduleId": "clock-divider",
+      "x": 790,
+      "y": 1660,
+      "params": {
+        "division": 2,
+        "offset": 0,
+        "width": 0.04
+      }
+    },
+    {
+      "id": "n08",
+      "moduleId": "seq-probability",
+      "x": 40,
+      "y": 2065,
+      "params": {
+        "length": 12,
+        "density": 0.61,
+        "gateLength": 0.65,
+        "seed": 384073
+      },
+      "state": {
+        "steps": [
+          {
+            "pitch": 53,
+            "enabled": true,
+            "velocity": 0.55,
+            "tie": false,
+            "probability": 1
+          },
+          {
+            "pitch": 60,
+            "enabled": true,
+            "velocity": 0.65,
+            "tie": false,
+            "probability": 0.9
+          },
+          {
+            "pitch": 57,
+            "enabled": true,
+            "velocity": 0.75,
+            "tie": false,
+            "probability": 1
+          },
+          {
+            "pitch": 62,
+            "enabled": true,
+            "velocity": 0.55,
+            "tie": false,
+            "probability": 0.75
+          },
+          {
+            "pitch": 65,
+            "enabled": true,
+            "velocity": 0.65,
+            "tie": false,
+            "probability": 0.95
+          },
+          {
+            "pitch": 53,
+            "enabled": false,
+            "velocity": 0.75,
+            "tie": false,
+            "probability": 1
+          },
+          {
+            "pitch": 60,
+            "enabled": true,
+            "velocity": 0.55,
+            "tie": false,
+            "probability": 1
+          },
+          {
+            "pitch": 67,
+            "enabled": true,
+            "velocity": 0.65,
+            "tie": false,
+            "probability": 0.8
+          },
+          {
+            "pitch": 57,
+            "enabled": true,
+            "velocity": 0.75,
+            "tie": false,
+            "probability": 0.9
+          },
+          {
+            "pitch": 69,
+            "enabled": true,
+            "velocity": 0.55,
+            "tie": false,
+            "probability": 0.8
+          },
+          {
+            "pitch": 53,
+            "enabled": false,
+            "velocity": 0.65,
+            "tie": false,
+            "probability": 1
+          },
+          {
+            "pitch": 62,
+            "enabled": true,
+            "velocity": 0.75,
+            "tie": false,
+            "probability": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "n09",
+      "moduleId": "euclidean",
+      "x": 290,
+      "y": 2065,
+      "params": {
+        "steps": 16,
+        "pulses": 7,
+        "rotation": 3,
+        "gateLength": 0.3
+      }
+    },
+    {
+      "id": "n10",
+      "moduleId": "logic-and",
+      "x": 540,
+      "y": 2065,
+      "params": {
+        "threshold": 0.5
+      }
+    },
+    {
+      "id": "n11",
+      "moduleId": "transpose",
+      "x": 790,
+      "y": 2065,
+      "params": {
+        "semitones": 0,
+        "octaves": 1
+      }
+    },
+    {
+      "id": "n12",
+      "moduleId": "osc-fm",
+      "x": 790,
+      "y": 40,
+      "params": {
+        "frequency": 349.2282314330039,
+        "harmonicity": 2.01,
+        "modulationIndex": 0,
+        "volume": -22
+      }
+    },
+    {
+      "id": "n13",
+      "moduleId": "env-ad",
+      "x": 40,
+      "y": 2470,
+      "params": {
+        "attack": 0.009,
+        "decay": 1.85,
+        "peak": 1,
+        "curve": "exponential"
+      }
+    },
+    {
+      "id": "n14",
+      "moduleId": "env-ad",
+      "x": 290,
+      "y": 2470,
+      "params": {
+        "attack": 0.008,
+        "decay": 0.22,
+        "peak": 0.64,
+        "curve": "exponential"
+      }
+    },
+    {
+      "id": "n15",
+      "moduleId": "vca",
+      "x": 40,
+      "y": 445,
+      "params": {
+        "gain": 0.88,
+        "smoothing": 0.005
+      }
+    },
+    {
+      "id": "n16",
+      "moduleId": "filter-comb",
+      "x": 290,
+      "y": 445,
+      "params": {
+        "frequency": 349.2282314330039,
+        "feedback": 0.72,
+        "damping": 0.52,
+        "wet": 0.18
+      }
+    },
+    {
+      "id": "n17",
+      "moduleId": "pan",
+      "x": 540,
+      "y": 445,
+      "params": {
+        "pan": -0.14
+      }
+    },
+    {
+      "id": "n18",
+      "moduleId": "seq-step",
+      "x": 540,
+      "y": 2470,
+      "params": {
+        "length": 13,
+        "gateLength": 0.45,
+        "transpose": 0
+      },
+      "state": {
+        "steps": [
+          {
+            "pitch": 41,
+            "enabled": true,
+            "velocity": 0.7,
+            "tie": false
+          },
+          {
+            "pitch": 41,
+            "enabled": false,
+            "velocity": 0.7,
+            "tie": false
+          },
+          {
+            "pitch": 41,
+            "enabled": false,
+            "velocity": 0.7,
+            "tie": false
+          },
+          {
+            "pitch": 48,
+            "enabled": true,
+            "velocity": 0.7,
+            "tie": false
+          },
+          {
+            "pitch": 41,
+            "enabled": false,
+            "velocity": 0.7,
+            "tie": false
+          },
+          {
+            "pitch": 41,
+            "enabled": false,
+            "velocity": 0.7,
+            "tie": false
+          },
+          {
+            "pitch": 38,
+            "enabled": true,
+            "velocity": 0.7,
+            "tie": false
+          },
+          {
+            "pitch": 41,
+            "enabled": false,
+            "velocity": 0.7,
+            "tie": false
+          },
+          {
+            "pitch": 43,
+            "enabled": true,
+            "velocity": 0.7,
+            "tie": false
+          },
+          {
+            "pitch": 41,
+            "enabled": false,
+            "velocity": 0.7,
+            "tie": false
+          },
+          {
+            "pitch": 41,
+            "enabled": false,
+            "velocity": 0.7,
+            "tie": false
+          },
+          {
+            "pitch": 41,
+            "enabled": true,
+            "velocity": 0.7,
+            "tie": false
+          },
+          {
+            "pitch": 41,
+            "enabled": false,
+            "velocity": 0.7,
+            "tie": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "n19",
+      "moduleId": "osc-triangle",
+      "x": 790,
+      "y": 445,
+      "params": {
+        "frequency": 87.30705785825097,
+        "volume": -27,
+        "phase": 0
+      }
+    },
+    {
+      "id": "n20",
+      "moduleId": "env-ad",
+      "x": 790,
+      "y": 2470,
+      "params": {
+        "attack": 0.085,
+        "decay": 2.75,
+        "peak": 1,
+        "curve": "exponential"
+      }
+    },
+    {
+      "id": "n21",
+      "moduleId": "vca",
+      "x": 40,
+      "y": 850,
+      "params": {
+        "gain": 0.82,
+        "smoothing": 0.005
+      }
+    },
+    {
+      "id": "n22",
+      "moduleId": "mixer",
+      "x": 290,
+      "y": 850,
+      "params": {
+        "level1": 0.92,
+        "level2": 0.65,
+        "level3": 0.56,
+        "level4": 0,
+        "master": 0.94
+      }
+    },
+    {
+      "id": "n23",
+      "moduleId": "delay-pingpong",
+      "x": 540,
+      "y": 850,
+      "params": {
+        "time": 0.35714285714285715,
+        "feedback": 0.27,
+        "wet": 0.21
+      }
+    },
+    {
+      "id": "n24",
+      "moduleId": "reverb",
+      "x": 790,
+      "y": 850,
+      "params": {
+        "decay": 5.6,
+        "preDelay": 0.026,
+        "wet": 0.46
+      }
+    },
+    {
+      "id": "n25",
+      "moduleId": "limiter",
+      "x": 40,
+      "y": 1255,
+      "params": {
+        "threshold": -1,
+        "release": 0.1
+      }
+    },
+    {
+      "id": "n26",
+      "moduleId": "output",
+      "x": 290,
+      "y": 1255,
+      "params": {
+        "volume": -10,
+        "muted": false
+      }
+    }
+  ],
+  "connections": [
+    {
+      "id": "c01",
+      "from": {
+        "node": "n01",
+        "port": "out"
+      },
+      "to": {
+        "node": "n02",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c02",
+      "from": {
+        "node": "n02",
+        "port": "out"
+      },
+      "to": {
+        "node": "n03",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c03",
+      "from": {
+        "node": "n04",
+        "port": "out"
+      },
+      "to": {
+        "node": "n02",
+        "port": "cutoff"
+      },
+      "kind": "cv",
+      "adapter": "cv-range",
+      "mapping": {
+        "inMin": -1,
+        "inMax": 1,
+        "outMin": 200,
+        "outMax": 3600,
+        "curve": "linear",
+        "clamp": true
+      }
+    },
+    {
+      "id": "c04",
+      "from": {
+        "node": "n05",
+        "port": "out"
+      },
+      "to": {
+        "node": "n03",
+        "port": "gain"
+      },
+      "kind": "cv"
+    },
+    {
+      "id": "c05",
+      "from": {
+        "node": "n06",
+        "port": "out"
+      },
+      "to": {
+        "node": "n07",
+        "port": "clock"
+      },
+      "kind": "clock"
+    },
+    {
+      "id": "c06",
+      "from": {
+        "node": "n07",
+        "port": "out"
+      },
+      "to": {
+        "node": "n08",
+        "port": "clock"
+      },
+      "kind": "clock"
+    },
+    {
+      "id": "c07",
+      "from": {
+        "node": "n08",
+        "port": "pitch"
+      },
+      "to": {
+        "node": "n01",
+        "port": "pitch"
+      },
+      "kind": "pitch"
+    },
+    {
+      "id": "c08",
+      "from": {
+        "node": "n07",
+        "port": "out"
+      },
+      "to": {
+        "node": "n09",
+        "port": "clock"
+      },
+      "kind": "clock"
+    },
+    {
+      "id": "c09",
+      "from": {
+        "node": "n09",
+        "port": "out"
+      },
+      "to": {
+        "node": "n10",
+        "port": "a"
+      },
+      "kind": "gate"
+    },
+    {
+      "id": "c10",
+      "from": {
+        "node": "n08",
+        "port": "gate"
+      },
+      "to": {
+        "node": "n10",
+        "port": "b"
+      },
+      "kind": "gate"
+    },
+    {
+      "id": "c11",
+      "from": {
+        "node": "n10",
+        "port": "out"
+      },
+      "to": {
+        "node": "n05",
+        "port": "gate"
+      },
+      "kind": "gate"
+    },
+    {
+      "id": "c12",
+      "from": {
+        "node": "n08",
+        "port": "pitch"
+      },
+      "to": {
+        "node": "n11",
+        "port": "in"
+      },
+      "kind": "pitch"
+    },
+    {
+      "id": "c13",
+      "from": {
+        "node": "n11",
+        "port": "out"
+      },
+      "to": {
+        "node": "n12",
+        "port": "pitch"
+      },
+      "kind": "pitch"
+    },
+    {
+      "id": "c14",
+      "from": {
+        "node": "n11",
+        "port": "out"
+      },
+      "to": {
+        "node": "n16",
+        "port": "pitch"
+      },
+      "kind": "pitch"
+    },
+    {
+      "id": "c15",
+      "from": {
+        "node": "n10",
+        "port": "out"
+      },
+      "to": {
+        "node": "n13",
+        "port": "gate"
+      },
+      "kind": "gate"
+    },
+    {
+      "id": "c16",
+      "from": {
+        "node": "n10",
+        "port": "out"
+      },
+      "to": {
+        "node": "n14",
+        "port": "gate"
+      },
+      "kind": "gate"
+    },
+    {
+      "id": "c17",
+      "from": {
+        "node": "n14",
+        "port": "out"
+      },
+      "to": {
+        "node": "n12",
+        "port": "index"
+      },
+      "kind": "cv"
+    },
+    {
+      "id": "c18",
+      "from": {
+        "node": "n13",
+        "port": "out"
+      },
+      "to": {
+        "node": "n15",
+        "port": "gain"
+      },
+      "kind": "cv"
+    },
+    {
+      "id": "c19",
+      "from": {
+        "node": "n12",
+        "port": "out"
+      },
+      "to": {
+        "node": "n15",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c20",
+      "from": {
+        "node": "n15",
+        "port": "out"
+      },
+      "to": {
+        "node": "n16",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c21",
+      "from": {
+        "node": "n16",
+        "port": "out"
+      },
+      "to": {
+        "node": "n17",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c22",
+      "from": {
+        "node": "n07",
+        "port": "out"
+      },
+      "to": {
+        "node": "n18",
+        "port": "clock"
+      },
+      "kind": "clock"
+    },
+    {
+      "id": "c23",
+      "from": {
+        "node": "n18",
+        "port": "pitch"
+      },
+      "to": {
+        "node": "n19",
+        "port": "pitch"
+      },
+      "kind": "pitch"
+    },
+    {
+      "id": "c24",
+      "from": {
+        "node": "n18",
+        "port": "gate"
+      },
+      "to": {
+        "node": "n20",
+        "port": "gate"
+      },
+      "kind": "gate"
+    },
+    {
+      "id": "c25",
+      "from": {
+        "node": "n20",
+        "port": "out"
+      },
+      "to": {
+        "node": "n21",
+        "port": "gain"
+      },
+      "kind": "cv"
+    },
+    {
+      "id": "c26",
+      "from": {
+        "node": "n19",
+        "port": "out"
+      },
+      "to": {
+        "node": "n21",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c27",
+      "from": {
+        "node": "n03",
+        "port": "out"
+      },
+      "to": {
+        "node": "n22",
+        "port": "in1"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c28",
+      "from": {
+        "node": "n17",
+        "port": "out"
+      },
+      "to": {
+        "node": "n22",
+        "port": "in2"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c29",
+      "from": {
+        "node": "n21",
+        "port": "out"
+      },
+      "to": {
+        "node": "n22",
+        "port": "in3"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c30",
+      "from": {
+        "node": "n22",
+        "port": "out"
+      },
+      "to": {
+        "node": "n23",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c31",
+      "from": {
+        "node": "n23",
+        "port": "out"
+      },
+      "to": {
+        "node": "n24",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c32",
+      "from": {
+        "node": "n24",
+        "port": "out"
+      },
+      "to": {
+        "node": "n25",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c33",
+      "from": {
+        "node": "n25",
+        "port": "out"
+      },
+      "to": {
+        "node": "n26",
+        "port": "in"
+      },
+      "kind": "audio"
+    }
+  ],
+  "macros": [
+    {
+      "id": "brightness",
+      "name": "밝기",
+      "value": 0.55,
+      "targets": [
+        {
+          "node": "n04",
+          "param": "offset",
+          "min": -0.7,
+          "max": 0.7,
+          "curve": "linear"
+        },
+        {
+          "node": "n14",
+          "param": "peak",
+          "min": 0.2,
+          "max": 1,
+          "curve": "linear"
+        }
+      ]
+    },
+    {
+      "id": "space",
+      "name": "공간",
+      "value": 0.55,
+      "targets": [
+        {
+          "node": "n24",
+          "param": "wet",
+          "min": 0.05,
+          "max": 0.8,
+          "curve": "linear"
+        }
+      ]
+    },
+    {
+      "id": "movement",
+      "name": "움직임",
+      "value": 0.35,
+      "targets": [
+        {
+          "node": "n04",
+          "param": "frequency",
+          "min": 0.008,
+          "max": 0.25,
+          "curve": "log"
+        },
+        {
+          "node": "n04",
+          "param": "depth",
+          "min": 0.05,
+          "max": 0.45,
+          "curve": "linear"
+        }
+      ]
+    },
+    {
+      "id": "density",
+      "name": "발생 밀도",
+      "value": 0.55,
+      "targets": [
+        {
+          "node": "n08",
+          "param": "density",
+          "min": 0.2,
+          "max": 0.95,
+          "curve": "linear"
+        }
+      ]
+    }
+  ],
+  "assets": [],
+  "performance": {
+    "strategy": "probability",
+    "renderSeconds": 120,
+    "tailSeconds": 16,
+    "notePolicy": "MIDI semitones; sample-indexed events; seeded randomness",
+    "voicePolicy": "mono per oscillator; independent sources are distinct voices",
+    "audioStatus": "not-rendered"
+  }
+}

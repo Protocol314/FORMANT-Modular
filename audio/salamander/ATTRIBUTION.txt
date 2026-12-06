@@ -1,0 +1,24 @@
+Salamander Grand Piano v3 — Alexander Holm
+Acoustic Yamaha C5 grand piano recordings. SFZ remapping and FLAC source by kinwie.
+Licensed under Creative Commons Attribution 3.0 Unported (CC BY 3.0).
+License: https://creativecommons.org/licenses/by/3.0/
+Original library: https://archive.org/details/SalamanderGrandPianoV3
+Source revision: https://github.com/sfzinstruments/SalamanderGrandPiano/tree/3382bf9496bba2486f5ab0de55a264d1dfc38404
+
+FORMANT ships selected notes at velocity layer v8. They were trimmed to the first
+nine seconds with a 500 ms fade at the end and encoded as 48 kHz stereo MP3.
+The bundled MP3 recordings are CC BY 3.0, with the attribution above. Neither
+the recording artist nor the source maintainers endorse FORMANT.
+
+Encoding (FFmpeg, using the source FLAC files):
+ffmpeg -i ORIGINAL.flac -t 9 -af afade=t=out:st=8.5:d=0.5 -map_metadata -1 -codec:a libmp3lame -q:a 2 NOTE.mp3
+
+Original file                  SHA-256 (FLAC)                                                     Local file  SHA-256 (MP3)
+Samples/C2v8.flac              2fae21e19a214aeecd527a2235b106f66030df6ff51cfa789a5b4c6feb3d7357    C2.mp3     9975147f99b3e1c432ff69760004f3ae70931a37ce2bffebe2a14a7c64657144
+Samples/F#2v8.flac             05c649a7114f0845ee09716831242af9726b2429dad92eb170fc84e92f92a8e1    Fs2.mp3    91343411ad5498b8fa2415214a557b796f4c0ac24cf583b27de8f24cc6f436e3
+Samples/C3v8.flac              b9200830cdef54fe0eb92db928dea161cd26d1faf31c7a08a4f51c97549e05bf    C3.mp3     03720ae27da4e75240f565e7c891b7a2a3d632d6db00688af8fd88b4ec211626
+Samples/F#3v8.flac             116a760f8552491d361cae27ac06f4e46d226f9a50e5ea58f6c385fac7efca68    Fs3.mp3    427c020a42677db3b405f56927c05818a8940b82577aacc1bd9ed66ddefd155b
+Samples/C4v8.flac              36fb0535a1f21fe1dfc367c361dedda73710144e8c4940b40e97e6e5f8a3c694    C4.mp3     74092989730ba0dacd94e0e14b15ffacb64b43ff368407008a94f5ccefc3da88
+Samples/F#4v8.flac             be2dc339e8cec5f2f1da4ff583672dbc518bf5319547a08901b094617ac6998e    Fs4.mp3    4d88c7370a1dc7329ca32e230d65a2ebd6bef61f584ccced892c3094064bc393
+Samples/C5v8.flac              f663242a552aad54113f186a6dd90c907c81d1f6374887a23179814544f78d79    C5.mp3     577a876f1b1a4824f1ef963fd7ea7dbef4f2fb1123c41de6ea31c85d5dff00b6
+Samples/F#5v8.flac             7757ef988e874313432a3b4ed586f0407fd4a9933b7ccc613b8ff96a2f83bc87    Fs5.mp3    9ae852eb4c2e10248e7f62a3e1a357cd8c49dea56ac1f3551dbee3785b95d327

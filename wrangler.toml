@@ -1,0 +1,11 @@
+name = "formant-modular"
+main = "tools/workers-entry.mjs"
+compatibility_date = "2026-12-02"
+workers_dev = true
+preview_urls = false
+send_metrics = false
+
+[assets]
+directory = "./.formant-workers"
+binding = "ASSETS"
+run_worker_first = true

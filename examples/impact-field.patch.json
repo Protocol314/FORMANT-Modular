@@ -1,0 +1,464 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "patch-impact-field",
+  "name": "Impact Field",
+  "presetId": "impact-field",
+  "bpm": 60,
+  "key": "C2",
+  "seed": 463263,
+  "nodes": [
+    {
+      "id": "n01",
+      "moduleId": "osc-sine",
+      "x": 40,
+      "y": 40,
+      "params": {
+        "frequency": 130.8127826502993,
+        "volume": -21,
+        "phase": 0
+      }
+    },
+    {
+      "id": "n02",
+      "moduleId": "filter-lowpass",
+      "x": 290,
+      "y": 40,
+      "params": {
+        "frequency": 1600,
+        "q": 0.8,
+        "rolloff": "-12"
+      }
+    },
+    {
+      "id": "n03",
+      "moduleId": "vca",
+      "x": 540,
+      "y": 40,
+      "params": {
+        "gain": 0.75,
+        "smoothing": 0.005
+      }
+    },
+    {
+      "id": "n04",
+      "moduleId": "lfo",
+      "x": 40,
+      "y": 1255,
+      "params": {
+        "frequency": 0.027,
+        "depth": 0.19,
+        "offset": 0.07,
+        "shape": "sine",
+        "phase": 169
+      }
+    },
+    {
+      "id": "n05",
+      "moduleId": "env-ad",
+      "x": 290,
+      "y": 1255,
+      "params": {
+        "attack": 0.005,
+        "decay": 2.4,
+        "peak": 1,
+        "curve": "exponential"
+      }
+    },
+    {
+      "id": "n06",
+      "moduleId": "note-input",
+      "x": 540,
+      "y": 1255,
+      "params": {
+        "octave": 0,
+        "priority": "last",
+        "legato": true
+      }
+    },
+    {
+      "id": "n07",
+      "moduleId": "osc-sine",
+      "x": 790,
+      "y": 40,
+      "params": {
+        "frequency": 45,
+        "volume": -16,
+        "phase": 0
+      }
+    },
+    {
+      "id": "n08",
+      "moduleId": "vca",
+      "x": 40,
+      "y": 445,
+      "params": {
+        "gain": 0.6,
+        "smoothing": 0.005
+      }
+    },
+    {
+      "id": "n09",
+      "moduleId": "env-ad",
+      "x": 790,
+      "y": 1255,
+      "params": {
+        "attack": 0.002,
+        "decay": 1.2,
+        "peak": 1,
+        "curve": "exponential"
+      }
+    },
+    {
+      "id": "n10",
+      "moduleId": "mixer",
+      "x": 290,
+      "y": 445,
+      "params": {
+        "level1": 0.6,
+        "level2": 0.55,
+        "level3": 0,
+        "level4": 0,
+        "master": 0.75
+      }
+    },
+    {
+      "id": "n11",
+      "moduleId": "filter-comb",
+      "x": 540,
+      "y": 445,
+      "params": {
+        "frequency": 68,
+        "feedback": 0.72,
+        "damping": 0.3,
+        "wet": 0.6
+      }
+    },
+    {
+      "id": "n12",
+      "moduleId": "allpass",
+      "x": 790,
+      "y": 445,
+      "params": {
+        "time": 0.017,
+        "coefficient": 0.6,
+        "wet": 1
+      }
+    },
+    {
+      "id": "n13",
+      "moduleId": "reverb",
+      "x": 40,
+      "y": 850,
+      "params": {
+        "decay": 10,
+        "preDelay": 0.04,
+        "wet": 0.46
+      }
+    },
+    {
+      "id": "n14",
+      "moduleId": "limiter",
+      "x": 290,
+      "y": 850,
+      "params": {
+        "threshold": -1,
+        "release": 0.1
+      }
+    },
+    {
+      "id": "n15",
+      "moduleId": "output",
+      "x": 540,
+      "y": 850,
+      "params": {
+        "volume": -13.2,
+        "muted": false
+      }
+    }
+  ],
+  "connections": [
+    {
+      "id": "c01",
+      "from": {
+        "node": "n01",
+        "port": "out"
+      },
+      "to": {
+        "node": "n02",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c02",
+      "from": {
+        "node": "n02",
+        "port": "out"
+      },
+      "to": {
+        "node": "n03",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c03",
+      "from": {
+        "node": "n04",
+        "port": "out"
+      },
+      "to": {
+        "node": "n02",
+        "port": "cutoff"
+      },
+      "kind": "cv",
+      "adapter": "cv-range",
+      "mapping": {
+        "inMin": -1,
+        "inMax": 1,
+        "outMin": 200,
+        "outMax": 3600,
+        "curve": "linear",
+        "clamp": true
+      }
+    },
+    {
+      "id": "c04",
+      "from": {
+        "node": "n05",
+        "port": "out"
+      },
+      "to": {
+        "node": "n03",
+        "port": "gain"
+      },
+      "kind": "cv"
+    },
+    {
+      "id": "c05",
+      "from": {
+        "node": "n06",
+        "port": "gate"
+      },
+      "to": {
+        "node": "n05",
+        "port": "gate"
+      },
+      "kind": "gate"
+    },
+    {
+      "id": "c06",
+      "from": {
+        "node": "n06",
+        "port": "pitch"
+      },
+      "to": {
+        "node": "n01",
+        "port": "pitch"
+      },
+      "kind": "pitch"
+    },
+    {
+      "id": "c07",
+      "from": {
+        "node": "n07",
+        "port": "out"
+      },
+      "to": {
+        "node": "n08",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c08",
+      "from": {
+        "node": "n09",
+        "port": "out"
+      },
+      "to": {
+        "node": "n08",
+        "port": "gain"
+      },
+      "kind": "cv"
+    },
+    {
+      "id": "c09",
+      "from": {
+        "node": "n06",
+        "port": "gate"
+      },
+      "to": {
+        "node": "n09",
+        "port": "gate"
+      },
+      "kind": "gate"
+    },
+    {
+      "id": "c10",
+      "from": {
+        "node": "n03",
+        "port": "out"
+      },
+      "to": {
+        "node": "n10",
+        "port": "in1"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c11",
+      "from": {
+        "node": "n08",
+        "port": "out"
+      },
+      "to": {
+        "node": "n10",
+        "port": "in2"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c12",
+      "from": {
+        "node": "n10",
+        "port": "out"
+      },
+      "to": {
+        "node": "n11",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c13",
+      "from": {
+        "node": "n11",
+        "port": "out"
+      },
+      "to": {
+        "node": "n12",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c14",
+      "from": {
+        "node": "n12",
+        "port": "out"
+      },
+      "to": {
+        "node": "n13",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c15",
+      "from": {
+        "node": "n13",
+        "port": "out"
+      },
+      "to": {
+        "node": "n14",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c16",
+      "from": {
+        "node": "n14",
+        "port": "out"
+      },
+      "to": {
+        "node": "n15",
+        "port": "in"
+      },
+      "kind": "audio"
+    }
+  ],
+  "macros": [
+    {
+      "id": "brightness",
+      "name": "밝기",
+      "value": 0.55,
+      "targets": [
+        {
+          "node": "n04",
+          "param": "offset",
+          "min": -0.7,
+          "max": 0.7,
+          "curve": "linear"
+        }
+      ]
+    },
+    {
+      "id": "space",
+      "name": "공간",
+      "value": 0.55,
+      "targets": [
+        {
+          "node": "n13",
+          "param": "wet",
+          "min": 0.05,
+          "max": 0.8,
+          "curve": "linear"
+        }
+      ]
+    },
+    {
+      "id": "movement",
+      "name": "움직임",
+      "value": 0.35,
+      "targets": [
+        {
+          "node": "n04",
+          "param": "frequency",
+          "min": 0.008,
+          "max": 0.25,
+          "curve": "log"
+        },
+        {
+          "node": "n04",
+          "param": "depth",
+          "min": 0.05,
+          "max": 0.45,
+          "curve": "linear"
+        }
+      ]
+    },
+    {
+      "id": "density",
+      "name": "존재감",
+      "value": 0.55,
+      "targets": [
+        {
+          "node": "n15",
+          "param": "volume",
+          "min": -22,
+          "max": -6,
+          "curve": "linear"
+        }
+      ]
+    }
+  ],
+  "assets": [],
+  "performance": {
+    "strategy": "impact",
+    "renderSeconds": 20,
+    "tailSeconds": 8,
+    "notePolicy": "MIDI semitones; sample-indexed events; seeded randomness",
+    "voicePolicy": "mono per oscillator; independent sources are distinct voices",
+    "audioStatus": "not-rendered",
+    "trigger": {
+      "kind": "note-on",
+      "pitch": 36,
+      "velocity": 0.7,
+      "timeSeconds": 0.1
+    },
+    "triggerPolicy": "One explicit audition trigger; no repeating clock",
+    "percussion": "Synthesized sine transient with AD; not a mastered drum kit"
+  }
+}

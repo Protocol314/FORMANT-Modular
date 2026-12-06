@@ -1,0 +1,19 @@
+{
+  "name": "formant-modular",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {
+    "tone": "15.1.22"
+  },
+  "scripts": {
+    "test": "node tools/validate-project.mjs && node tools/verify-ui-model.cjs && node --test tests/project/*.mjs tests/dsp/*.mjs tests/music/*.mjs tests/export/*.test.mjs",
+    "build:worklet": "esbuild js/audio/control-processor.mjs --bundle --format=iife --target=es2020 --outfile=js/audio/control-worklet.js",
+    "vendor:tone": "node tools/vendor-tone.mjs",
+    "stage:workers": "node tools/stage-workers.mjs",
+    "deploy:workers": "npm run stage:workers && wrangler deploy"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.3",
+    "wrangler": "4.170.0"
+  }
+}

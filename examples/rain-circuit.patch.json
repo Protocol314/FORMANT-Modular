@@ -1,0 +1,269 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "patch-rain-circuit",
+  "name": "Rain Circuit",
+  "presetId": "rain-circuit",
+  "bpm": 60,
+  "key": "Unpitched",
+  "seed": 471182,
+  "nodes": [
+    {
+      "id": "n01",
+      "moduleId": "noise",
+      "x": 40,
+      "y": 40,
+      "params": {
+        "color": "pink",
+        "volume": -25,
+        "seed": 471182
+      }
+    },
+    {
+      "id": "n02",
+      "moduleId": "filter-bandpass",
+      "x": 290,
+      "y": 40,
+      "params": {
+        "frequency": 2200,
+        "q": 1.2,
+        "rolloff": "-12"
+      }
+    },
+    {
+      "id": "n03",
+      "moduleId": "vca",
+      "x": 540,
+      "y": 40,
+      "params": {
+        "gain": 0.6,
+        "smoothing": 0.005
+      }
+    },
+    {
+      "id": "n04",
+      "moduleId": "lfo",
+      "x": 40,
+      "y": 850,
+      "params": {
+        "frequency": 0.027,
+        "depth": 0.19,
+        "offset": 0.07,
+        "shape": "sine",
+        "phase": 192
+      }
+    },
+    {
+      "id": "n05",
+      "moduleId": "delay-mod",
+      "x": 790,
+      "y": 40,
+      "params": {
+        "time": 0.08,
+        "rate": 0.15,
+        "depth": 0.005,
+        "feedback": 0.25,
+        "wet": 0.4
+      }
+    },
+    {
+      "id": "n06",
+      "moduleId": "reverb",
+      "x": 40,
+      "y": 445,
+      "params": {
+        "decay": 10,
+        "preDelay": 0.04,
+        "wet": 0.46
+      }
+    },
+    {
+      "id": "n07",
+      "moduleId": "limiter",
+      "x": 290,
+      "y": 445,
+      "params": {
+        "threshold": -1,
+        "release": 0.1
+      }
+    },
+    {
+      "id": "n08",
+      "moduleId": "output",
+      "x": 540,
+      "y": 445,
+      "params": {
+        "volume": -13.2,
+        "muted": false
+      }
+    }
+  ],
+  "connections": [
+    {
+      "id": "c01",
+      "from": {
+        "node": "n01",
+        "port": "out"
+      },
+      "to": {
+        "node": "n02",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c02",
+      "from": {
+        "node": "n02",
+        "port": "out"
+      },
+      "to": {
+        "node": "n03",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c03",
+      "from": {
+        "node": "n04",
+        "port": "out"
+      },
+      "to": {
+        "node": "n02",
+        "port": "cutoff"
+      },
+      "kind": "cv",
+      "adapter": "cv-range",
+      "mapping": {
+        "inMin": -1,
+        "inMax": 1,
+        "outMin": 200,
+        "outMax": 3600,
+        "curve": "linear",
+        "clamp": true
+      }
+    },
+    {
+      "id": "c04",
+      "from": {
+        "node": "n03",
+        "port": "out"
+      },
+      "to": {
+        "node": "n05",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c05",
+      "from": {
+        "node": "n05",
+        "port": "out"
+      },
+      "to": {
+        "node": "n06",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c06",
+      "from": {
+        "node": "n06",
+        "port": "out"
+      },
+      "to": {
+        "node": "n07",
+        "port": "in"
+      },
+      "kind": "audio"
+    },
+    {
+      "id": "c07",
+      "from": {
+        "node": "n07",
+        "port": "out"
+      },
+      "to": {
+        "node": "n08",
+        "port": "in"
+      },
+      "kind": "audio"
+    }
+  ],
+  "macros": [
+    {
+      "id": "brightness",
+      "name": "밝기",
+      "value": 0.55,
+      "targets": [
+        {
+          "node": "n04",
+          "param": "offset",
+          "min": -0.7,
+          "max": 0.7,
+          "curve": "linear"
+        }
+      ]
+    },
+    {
+      "id": "space",
+      "name": "공간",
+      "value": 0.55,
+      "targets": [
+        {
+          "node": "n06",
+          "param": "wet",
+          "min": 0.05,
+          "max": 0.8,
+          "curve": "linear"
+        }
+      ]
+    },
+    {
+      "id": "movement",
+      "name": "움직임",
+      "value": 0.35,
+      "targets": [
+        {
+          "node": "n04",
+          "param": "frequency",
+          "min": 0.008,
+          "max": 0.25,
+          "curve": "log"
+        },
+        {
+          "node": "n04",
+          "param": "depth",
+          "min": 0.05,
+          "max": 0.45,
+          "curve": "linear"
+        }
+      ]
+    },
+    {
+      "id": "density",
+      "name": "존재감",
+      "value": 0.55,
+      "targets": [
+        {
+          "node": "n08",
+          "param": "volume",
+          "min": -22,
+          "max": -6,
+          "curve": "linear"
+        }
+      ]
+    }
+  ],
+  "assets": [],
+  "performance": {
+    "strategy": "texture",
+    "renderSeconds": 120,
+    "tailSeconds": 16,
+    "notePolicy": "MIDI semitones; sample-indexed events; seeded randomness",
+    "voicePolicy": "mono per oscillator; independent sources are distinct voices",
+    "audioStatus": "not-rendered"
+  }
+}

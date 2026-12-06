@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="FORMANT Modular — 프리셋부터 시작하는 모듈러 신디사이저. 72개 모듈, 패치 편집, 실시간 녹음과 WAV 저장.">
+  <title>FORMANT · Modular Sound Studio</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Cpath d='M3 22V12M10 29V5M17 25V9M24 31V3M31 21V13' stroke='%23ff9b57' stroke-width='3'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/styles.css">
+  <script defer src="js/modules-data.js"></script>
+  <script defer src="js/presets-data.js"></script>
+  <script defer src="js/patch-schema-data.js"></script>
+  <script defer src="js/patch-schema.js"></script>
+  <script defer src="js/patch-state.js"></script>
+  <script defer src="js/engine/graph-compiler.js"></script>
+  <script defer src="js/patch-core.js"></script>
+  <script defer src="vendor/tone/Tone.js"></script>
+  <script defer src="js/audio/parameter-router.js"></script>
+  <script defer src="js/audio/source-effect-adapters.js"></script>
+  <script defer src="js/audio/mix-adapters.js"></script>
+  <script defer src="js/assets/asset-store.js"></script>
+  <script defer src="js/assets/asset-ui.js"></script>
+  <script defer src="js/audio/worklet-adapter.js"></script>
+  <script defer src="js/audio/advanced-adapter.js"></script>
+  <script defer src="js/audio/piano-adapter.js"></script>
+  <script defer src="js/audio/sample-adapters.js"></script>
+  <script defer src="js/music/timeline.js"></script>
+  <script defer src="js/audio/context-manager.js"></script>
+  <script defer src="js/audio/registry.js"></script>
+  <script defer src="js/export/wav-encoder.js"></script>
+  <script defer src="js/export/recorder.js"></script>
+  <script defer src="js/export/offline-renderer.js"></script>
+  <script defer src="js/audio/audio-engine.js"></script>
+  <script defer src="js/audio/preview-presets.js"></script>
+  <script defer src="js/audio/note-controls.js"></script>
+  <script defer src="js/export/export-ui.js"></script>
+  <script defer src="js/audio/analyser-ui.js"></script>
+  <script defer src="js/audio/audio-ui.js"></script>
+  <script defer src="js/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">본문으로 이동</a>
+  <header class="app-header">
+    <button class="brand" data-view="library" aria-label="FORMANT 프리셋 라이브러리">
+      <svg viewBox="0 0 34 34" aria-hidden="true"><path d="M3 22V12M10 29V5M17 25V9M24 31V3M31 21V13" fill="none" stroke="currentColor" stroke-width="3"/></svg>
+      <span><strong>FORMANT</strong><small>MODULAR SOUND STUDIO</small></span>
+    </button>
+    <nav class="primary-nav" aria-label="작업 화면">
+      <button class="nav-item active" data-view="library" aria-current="page"><span class="nav-icon" data-icon="grid"></span>프리셋</button>
+      <button class="nav-item" data-view="studio"><span class="nav-icon" data-icon="sliders"></span>스튜디오</button>
+      <button class="nav-item" data-view="modules"><span class="nav-icon" data-icon="module"></span>모듈 <span class="small-count">72</span></button>
+    </nav>
+    <div class="header-end"><span class="prototype-label">M7 BETA</span><button class="icon-button" id="help-button" aria-label="사용 안내" title="사용 안내"><span data-icon="help"></span></button></div>
+  </header>
+  <main id="main-content" tabindex="-1">
+    <section id="view-library" class="view active" aria-label="프리셋 라이브러리">
+      <aside class="library-sidebar">
+        <p class="eyebrow">YOUR SOUND STARTS HERE</p>
+        <h2>사운드 라이브러리</h2>
+        <div class="side-section"><span class="side-label">컬렉션</span><div id="collection-nav"></div></div>
+        <div class="side-section"><span class="side-label">장르와 용도</span><div id="genre-nav"></div></div>
+        <div class="sidebar-note"><span data-icon="patch"></span><p>마음에 드는 소리를 고르고,<br>그 안의 연결을 탐험하세요.</p><button class="text-button" id="beginner-guide">처음이라면 읽어보세요</button></div>
+      </aside>
+      <div class="library-content">
+        <section class="library-hero">
+          <div class="hero-copy"><span class="eyebrow orange">FROM A FEELING TO A PATCH</span><h1>소리부터 시작하세요.</h1><p>우주를 닮은 잔향부터 밤의 신스 리듬까지.<br>프리셋을 고르면 첫 번째 연결이 준비됩니다.</p><div class="hero-actions"><button class="button primary" id="featured-listen" hidden>추천 패치 듣기</button><button class="button secondary" id="featured-load">추천 패치 열기 <span data-icon="patch"></span></button></div></div>
+          <div id="hero-art" class="hero-art" aria-hidden="true"></div>
+          <div class="hero-caption"><span class="caption-line"></span><span id="hero-preset-name">QUIET ARCHITECTURE</span><small>GENERATIVE SOUND DESIGN</small></div>
+        </section>
+        <div class="library-toolbar"><div><h2 id="library-title">모든 프리셋</h2><p id="library-result-count" class="muted"></p></div><div class="search-and-filter"><label class="search-field"><span data-icon="search"></span><input id="preset-search" type="search" placeholder="프리셋, 장르, 태그 검색" autocomplete="off" aria-label="프리셋 검색"><kbd>/</kbd></label><select id="difficulty-filter" aria-label="프리셋 난이도"><option value="all">모든 난이도</option><option value="beginner">처음 시작하기</option><option value="intermediate">조금 더 깊게</option><option value="advanced">자유롭게 탐험</option></select></div></div>
+        <div id="preset-grid" class="preset-grid"></div>
+        <div id="preset-empty" class="empty-state" hidden><span data-icon="search"></span><h3>일치하는 프리셋이 없습니다.</h3><p>다른 검색어나 장르로 찾아보세요.</p><button class="button secondary" id="clear-preset-filters">필터 초기화</button></div>
+        <footer class="library-footer"><span>Studio에서 패치를 재생하거나 WAV로 저장할 수 있습니다.</span></footer>
+      </div>
+    </section>
+    <section id="view-studio" class="view" aria-label="패치 스튜디오" hidden>
+      <div class="studio-topbar"><div class="patch-heading"><span class="eyebrow">CURRENT PATCH</span><h1 id="patch-name" tabindex="-1">패치를 선택하세요</h1></div><div class="studio-file-actions"><button class="button secondary compact" id="new-patch"><span data-icon="plus"></span>새 패치</button><button class="button secondary compact" id="import-patch"><span data-icon="upload"></span>불러오기</button><button class="button secondary compact" id="export-patch"><span data-icon="download"></span>패치 저장</button></div></div>
+      <div class="studio-layout">
+        <aside class="performance-panel">
+          <div class="panel-heading"><span class="eyebrow">PERFORM</span><h2>느낌을 조절하세요.</h2></div>
+          <p id="patch-description" class="panel-description"></p><div id="patch-meta" class="patch-meta"></div>
+          <label class="tempo-control" for="patch-tempo">템포 (BPM)<input id="patch-tempo" type="number" min="20" max="300" step="0.1"></label>
+          <label class="tempo-control" for="patch-seed">프로젝트 시드<input id="patch-seed" type="number" min="0" max="4294967295" step="1"></label>
+          <div class="audio-state">
+            <div class="audio-controls">
+              <button class="button primary compact" id="audio-play" disabled>재생</button>
+              <button class="button secondary compact" id="audio-pause" disabled>일시 정지</button>
+              <button class="button secondary compact" id="audio-stop" disabled>정지</button>
+              <button class="button secondary compact" id="audio-panic" disabled>긴급 음소거</button>
+            </div>
+            <div role="status" aria-live="polite"><strong id="audio-status-title">재생 준비</strong><p id="audio-status-detail"></p></div>
+            <div id="audio-monitor" class="audio-monitor" hidden>
+              <label for="audio-monitor-gain">청취 볼륨 <span id="audio-monitor-value">0 dB</span></label>
+              <input id="audio-monitor-gain" type="range" min="-36" max="42" step="1" value="0">
+              <span>출력 <span id="audio-level">신호 대기</span></span>
+            </div>
+            <div id="note-controls" class="note-controls" role="group" aria-label="노트 입력" hidden></div>
+            <button id="audio-export-open" class="button secondary compact" hidden>오디오 저장</button>
+          </div>
+          <section id="sample-assets" class="sample-assets" aria-label="샘플 자산" hidden></section>
+          <div id="macro-controls" class="macro-controls"></div>
+          <div class="patch-guide"><p class="side-label">이 패치 살펴보기</p><ol id="patch-guide-list"></ol></div>
+          <button class="button secondary full" id="reset-patch"><span data-icon="reset"></span>프리셋으로 되돌리기</button>
+        </aside>
+        <div class="rack-shell"><div class="rack-toolbar"><div class="toolbar-group"><button class="button primary compact" id="add-module"><span data-icon="plus"></span>모듈 추가</button><span class="toolbar-divider"></span><button class="icon-button" id="undo" aria-label="실행 취소" title="실행 취소 Ctrl+Z"><span data-icon="undo"></span></button><button class="icon-button" id="redo" aria-label="다시 실행" title="다시 실행 Ctrl+Shift+Z"><span data-icon="redo"></span></button></div><div class="toolbar-group"><button class="icon-button" id="zoom-out" aria-label="축소"><span data-icon="minus"></span></button><span id="zoom-value" class="zoom-value">80%</span><button class="icon-button" id="zoom-in" aria-label="확대"><span data-icon="plus"></span></button><button class="button secondary compact" id="fit-rack">화면에 맞춤</button></div></div><div class="rack-instructions"><span>잭을 드래그하거나 출력과 입력을 차례로 선택해 연결</span><span id="patch-counts"></span></div><div id="rack-viewport" class="rack-viewport" tabindex="0" aria-label="모듈 랙. 패널 제목을 드래그하거나 선택한 뒤 Alt와 방향키로 이동할 수 있습니다."><div id="rack-empty" class="rack-empty"><span data-icon="module"></span><h2>첫 번째 모듈을 놓아보세요.</h2><p>모듈을 추가하거나 프리셋에서 시작할 수 있습니다.</p><button class="button secondary" data-view="library">프리셋 살펴보기</button></div><div id="rack-size"><div id="rack-canvas" class="rack-canvas"><div class="rack-rail rail-top"></div><div class="rack-rail rail-bottom"></div><svg id="cable-hits" class="cable-hits" aria-hidden="true"></svg><svg id="cables" class="cables" role="group" aria-label="패치 연결"></svg><div id="rack-nodes"></div></div></div></div><div class="rack-status"><div class="signal-legend"><span class="signal audio">오디오</span><span class="signal cv">변조</span><span class="signal pitch">음높이</span><span class="signal gate">게이트 / 클록</span></div><span id="save-state">로컬 저장 준비</span></div></div>
+        <aside id="inspector" class="inspector" aria-label="선택한 모듈 속성"></aside>
+      </div>
+    </section>
+    <section id="view-modules" class="view" aria-label="모듈 카탈로그" hidden><div class="modules-page"><div class="modules-heading"><div><span class="eyebrow orange">THE BUILDING BLOCKS</span><h1>72개의 모듈, 무한한 연결.</h1><p>각 모듈의 역할을 읽고, 패치에 하나씩 더해보세요.</p></div><button class="button secondary" data-view="studio"><span data-icon="sliders"></span>스튜디오로</button></div><div class="module-filterbar"><label class="search-field"><span data-icon="search"></span><input id="module-search" type="search" placeholder="모듈 이름이나 기능 검색" aria-label="모듈 검색"></label><div id="module-category-tabs" class="category-chips"></div></div><p id="module-count" class="muted"></p><div id="module-grid" class="module-grid"></div></div></section>
+  </main>
+  <aside id="now-playing" class="now-playing" aria-label="라이브 플레이어" hidden>
+    <div class="now-playing-track">
+      <strong id="now-playing-name"></strong>
+      <span id="now-playing-status" role="status"></span>
+      <span id="now-playing-level"></span>
+    </div>
+    <div class="now-playing-controls">
+      <button id="now-playing-pause" class="button secondary compact" type="button">일시 정지</button>
+      <button id="now-playing-resume" class="button secondary compact" type="button" hidden>재개</button>
+      <button id="now-playing-stop" class="button secondary compact" type="button">정지</button>
+      <button class="button primary compact" data-view="studio" type="button">스튜디오 열기</button>
+    </div>
+  </aside>
+  <input id="patch-file-input" type="file" accept=".json,application/json" hidden>
+  <template id="connection-inspector">
+    <span class="eyebrow">CONNECTION</span>
+    <h2>선택한 케이블</h2>
+    <p class="inspector-subtitle"></p>
+    <div class="connection-detail"></div>
+    <fieldset class="mapping-fields">
+      <legend>CV 변환 범위</legend>
+      <label for="mapping-inMin">입력 최솟값</label><input type="number" step="any" id="mapping-inMin">
+      <label for="mapping-inMax">입력 최댓값</label><input type="number" step="any" id="mapping-inMax">
+      <label for="mapping-outMin">출력 최솟값</label><input type="number" step="any" id="mapping-outMin">
+      <label for="mapping-outMax">출력 최댓값</label><input type="number" step="any" id="mapping-outMax">
+      <label for="mapping-curve">변환 곡선</label><select id="mapping-curve"><option value="linear">선형</option><option value="log">로그</option></select>
+      <button type="button" class="button secondary compact" id="apply-mapping">범위 적용</button>
+    </fieldset>
+    <button type="button" class="button danger-button full" id="delete-connection"><span data-icon="trash"></span>케이블 삭제</button>
+  </template>
+  <dialog id="detail-dialog"><button class="dialog-close icon-button" data-close-dialog aria-label="닫기"><span data-icon="close"></span></button><div id="dialog-content"></div></dialog>
+  <dialog id="audio-export-dialog" aria-labelledby="audio-export-title">
+    <div class="dialog-body export-dialog-body">
+      <h2 id="audio-export-title">오디오 저장</h2>
+      <section>
+        <h3>오프라인 WAV</h3>
+        <div class="export-fields">
+          <label for="wave-duration">곡 길이 (초)<input id="wave-duration" type="number" min="0.01" max="600" step="0.01" value="60"></label>
+          <label for="wave-tail">잔향 (초)<input id="wave-tail" type="number" min="0" max="600" step="0.01" value="4"></label>
+          <label for="wave-rate">샘플 레이트<select id="wave-rate"><option value="44100">44.1 kHz</option><option value="48000" selected>48 kHz</option><option value="96000">96 kHz</option></select></label>
+          <label for="wave-format">WAV 형식<select id="wave-format"><option value="pcm16">PCM 16비트</option><option value="pcm24" selected>PCM 24비트</option><option value="float32">Float32</option></select></label>
+        </div>
+        <label class="export-take"><input id="wave-take" type="checkbox" disabled> 최근 연주의 노트와 조작 사용</label>
+        <p id="wave-estimate" class="muted"></p>
+        <div class="dialog-actions"><button id="wave-start" class="button primary compact">WAV 렌더링</button><button id="wave-cancel" class="button secondary compact" disabled>렌더링 취소</button></div>
+        <progress id="wave-progress" max="1" value="0" aria-label="렌더링 진행률" hidden></progress>
+      </section>
+      <section>
+        <h3>실시간 녹음</h3>
+        <label for="record-mode">녹음 형식<select id="record-mode"><option value="quick">간편 녹음 · 브라우저 인코딩</option><option value="pcm">PCM · 위 WAV 형식 사용</option></select></label>
+        <p class="muted">재생 중인 패치의 출력을 녹음합니다.</p>
+        <div class="dialog-actions"><button id="record-start" class="button secondary compact">녹음 시작</button><button id="record-stop" class="button secondary compact" disabled>녹음 저장</button><button id="record-cancel" class="button secondary compact" disabled>녹음 취소</button></div>
+      </section>
+      <p id="wave-message" role="status" aria-live="polite"></p>
+      <div class="dialog-actions"><button id="audio-download" class="button primary compact" disabled>파일 다운로드</button><button id="audio-export-close" class="button secondary compact">닫기</button></div>
+    </div>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
