@@ -49,6 +49,7 @@
 | DAW5 · P0 | [곡 복구와 실행 취소](milestones/DAW5-song-recovery.md) |
 | DAW5 · P1 | [루프 녹음과 편집](milestones/DAW5-loop-recording-editing.md) |
 | DAW5 · P1 | [믹스 계측과 납품](milestones/DAW5-mix-delivery.md) |
+| DAW6 · P0 | [트랙 안에서 테이크 녹음과 채택](milestones/DAW6-in-track-takes.md) |
 
 각 문서는 목표, 선행 조건, 작업, 변경 대상, 계약, 수락 시험, 종료 조건, 에이전트 프롬프트를 포함한다. 미구현 단계를 미리 완료 처리하지 않는다.
 
@@ -61,6 +62,10 @@
 - [ADR 010 · 곡 자동 복구와 편곡 이력](adr/010-daw5-song-recovery.md)
 - [ADR 011 · 루프 테이크와 비파괴 클립 편집](adr/011-daw5-loop-takes-and-clip-editing.md)
 - [ADR 012 · 믹스 계측과 구간 납품](adr/012-daw5-mix-delivery.md)
+- [ADR 013 · 트랙 안의 테이크 그룹](adr/013-daw6-in-track-takes.md)
+- [ADR 014 · 재생 중 편곡 편집](adr/014-daw6-live-arrangement-edits.md)
+- [ADR 015 · 타임라인 클립 배치](adr/015-daw6-timeline-placement.md)
+- [ADR 016 · 앞 마디 상태를 유지하는 구간 내보내기](adr/016-daw6-contextual-range-export.md)
 - [첫 단계 시작](prompts/01-start-next-milestone.md)
 - [중단된 작업 이어가기](prompts/02-continue-work.md)
 - [마일스톤 완료 검토](prompts/03-review-milestone.md)

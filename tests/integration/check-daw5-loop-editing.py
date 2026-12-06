@@ -285,7 +285,15 @@ def main():
                 page.add_init_script(f'({WATCH_AUDIO})()')
                 RECOVERY['open_arrangement'](page,f'http://localhost:{server.server_port}/')
                 RECOVERY['load_song'](page,args.song)
-                note, _, _, _ = verify_retakes(page)
+                if page.evaluate("FormantSong.VERSION === '1.2.0'"):
+                    note, _, _, _ = verify_retakes(page)
+                else:
+                    lead = next(track for track in snapshot(page)['tracks'] if track['id'] == 'lead')
+                    note = next(clip['id'] for clip in lead['clips'] if clip['startTick'] == START_TICK)
+                    select_clip(page,note)
+                    page.locator('[data-song-note-index="0"]').click()
+                    field(page,'song-note-start',17)
+                    page.locator('#song-note-apply').click()
                 verify_quantize(page,note)
                 verify_trim(page)
                 verify_isolated_click(page)

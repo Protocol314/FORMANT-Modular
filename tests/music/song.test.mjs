@@ -143,7 +143,7 @@ test('DAW2 and DAW3 files retain their content and playback level when migrating
     const file = new File([JSON.stringify(source)], 'legacy.song.json');
     const migrated = await songs.readProject(file);
     const expectedMix = {...songs.createSongMix(), masterDb:-20 * Math.log10(2)};
-    assert.deepEqual(snapshot(migrated), snapshot({...original, schemaVersion:'1.2.0', mix:expectedMix,
+    assert.deepEqual(snapshot(migrated), snapshot({...original, schemaVersion:'1.3.0', mix:expectedMix,
       tracks:original.tracks.map(track => ({...track, mix:songs.createTrackMix()}))}));
     assert.equal(migrated.tracks[0].patch.schemaVersion, '1.0.0');
     assert.deepEqual(snapshot(source), original);
@@ -158,6 +158,93 @@ test('DAW2 and DAW3 files retain their content and playback level when migrating
       source.tracks[0].automation = automation;
       assert.throws(() => songs.compile(source), /트랙/);
     }
+  }
+});
+
+test('DAW5 files migrate with the same mixer values, rack graph, and embedded audio', async () => {
+  const source = score();
+  source.schemaVersion = '1.2.0';
+  source.mix.masterDb = -7.25;
+  source.tracks[1].mix.mute = true;
+  source.tracks[0].automation = [{nodeId:'osc',paramId:'volume',points:[{tick:0,value:-24}]}];
+  const asset = await songs.assetFromFile(new File([wav()], 'Legacy.wav'));
+  source.assets.push(asset);
+  source.tracks.push({id:'printed',name:'DAW5 테이크',type:'audio',mix:songs.createTrackMix(),clips:[
+    {id:'printed-clip', name:'랙 오디오', startTick:30720, lengthTicks:1440, assetId:asset.id},
+  ]});
+  const before = snapshot(source);
+  const restored = await songs.readProject(new File([JSON.stringify(source)], 'daw5.song.json'));
+  assert.deepEqual(snapshot(restored), {...before, schemaVersion:'1.3.0'});
+  assert.deepEqual(snapshot(source), before);
+  source.tracks[0].takeGroups = [];
+  assert.throws(() => songs.compile(source), /트랙/);
+});
+
+test('retakes share a rack range and project round-trip preserves all options and the adopted take', async () => {
+  const source = score();
+  const range = {startTick:7680,lengthTicks:7680};
+  const notes = source.tracks[0].clips[0].notes;
+  for (let i = 0; i < 3; i++) {
+    const asset = await songs.assetFromFile(new File([wav(48 + i)], 'Take ' + i + '.wav'));
+    source.assets.push(asset);
+    songs.addTake(source, 'bass', {...range,groupId:'bass-range-' + i,
+      take:{id:'bass-take-' + i,name:'오디오 테이크 ' + i,type:'audio',assetId:asset.id}});
+    songs.addTake(source, 'lead', {...range,groupId:'lead-range-' + i,
+      take:{id:'lead-take-' + i,name:'노트 테이크 ' + i,type:'notes',notes}});
+  }
+  assert.equal(source.tracks.length, 2);
+  assert.equal(source.tracks[0].takeGroups.length, 1);
+  assert.equal(source.tracks[1].takeGroups.length, 1);
+  assert.equal(source.tracks[0].takeGroups[0].takes.length, 3);
+  assert.equal(source.tracks[1].takeGroups[0].takes.length, 3);
+  assert.equal(source.tracks[0].takeGroups[0].activeTakeId, null);
+  assert.notEqual(source.tracks[1].takeGroups[0].takes[0].notes[0], notes[0]);
+  songs.selectTake(source, 'bass', 'bass-range-0', 'bass-take-1');
+  songs.selectTake(source, 'lead', 'lead-range-0', 'lead-take-2');
+  const before = snapshot(source);
+
+  const compiled = songs.compile(source);
+  assert.deepEqual(snapshot(compiled.tracks.map(track => track.takeGroups)), before.tracks.map(track => track.takeGroups));
+  assert.deepEqual(snapshot(compiled.tracks[0].clips), before.tracks[0].clips);
+  assert.deepEqual([...songs.referencedAssetIds(compiled.song)], before.assets.map(asset => asset.id));
+  const restore = input => songs.readProject(new File([JSON.stringify(input)], 'takes.song.json'));
+  assert.deepEqual(snapshot(await restore(compiled.song)), before);
+
+  const corrupted = snapshot(source);
+  corrupted.assets[0].data = wav(48).fill(1,44).toString('base64');
+  await assert.rejects(() => restore(corrupted), /해시/);
+  songs.selectTake(source, 'bass', 'bass-range-0', null);
+  assert.equal(songs.compile(source).song.tracks[0].takeGroups[0].activeTakeId, null);
+  assert.deepEqual(snapshot(source.assets), before.assets);
+});
+
+test('take validation rejects overlapping ranges, malformed groups, and invalid adoption before mutation', () => {
+  const source = score(), track = source.tracks[0];
+  const range = {startTick:7680,lengthTicks:7680};
+  const take = {id:'original-take', name:'노트 테이크', type:'notes', notes:track.clips[0].notes};
+  const group = songs.addTake(source,'bass',{...range,groupId:'original-range',take});
+  assert.equal(songs.checkTakeRange(source,'bass',range),group);
+  assert.equal(songs.checkTakeRange(source,'bass',{startTick:15360,lengthTicks:7680}),undefined);
+  const before = snapshot(source);
+  assert.throws(() => songs.checkTakeRange(source,'bass',{...range,startTick:7800}), /겹칩니다/);
+  assert.throws(() => songs.addTake(source,'bass',{...range,groupId:'another',take}), /테이크/);
+  assert.throws(() => songs.selectTake(source,'bass',group.id,'absent'), /채택/);
+  assert.deepEqual(snapshot(source),before);
+
+  for (const edit of [
+    song => { song.tracks[0].takeGroups[0].activeTakeId = 'missing'; },
+    song => { song.tracks[0].takeGroups[0].takes[0].notes[0].tick = range.lengthTicks; },
+    song => { song.tracks[0].takeGroups[0].takes.push({...take}); },
+    song => { song.tracks[0].takeGroups[0].lengthTicks = 479; },
+    song => { song.tracks[0].takeGroups[0].takes = []; },
+    song => { song.tracks[1].takeGroups = [{...group,takes:[{...take,id:'disjoint-id'}]}]; },
+    song => { song.tracks[0].takeGroups.push({...group,id:'overlap-range',startTick:7800,takes:[{...take,id:'overlap-take'}]}); },
+    song => { song.tracks[0].takeGroups[0].takes[0] = {id:'missing-wave',name:'오디오',type:'audio',assetId:'0'.repeat(64)}; },
+    song => { song.tracks.push({id:'audio',name:'오디오',type:'audio',clips:[],takeGroups:[]}); },
+  ]) {
+    const malformed = snapshot(source);
+    edit(malformed);
+    assert.throws(() => songs.compile(malformed), /테이크|트랙|노트/);
   }
 });
 
@@ -251,6 +338,84 @@ test('splitting notes preserves held lengths and repeating makes independent adj
   const original = snapshot(source);
   assert.throws(() => songs.repeatClip(source, track.id, migrated.id, 2, () => repeated[0].id), /ID/);
   assert.deepEqual(snapshot(source), original);
+});
+
+test('moving and copying clips between rack tracks preserves their content and identity rules', () => {
+  const song = score(), [bass, lead] = song.tracks;
+  const original = snapshot(lead.clips[0]);
+  const target = {trackId:bass.id,startTick:32160};
+  const before = snapshot(song);
+  songs.checkClipPlacement(song, lead.id, original.id, {...target,copy:true});
+  assert.deepEqual(snapshot(song), before);
+
+  const copy = songs.placeClip(song, lead.id, original.id, {...target,copyId:'copied-lead'});
+  assert.deepEqual(snapshot(copy), {...original,id:'copied-lead',startTick:target.startTick});
+  assert.deepEqual(snapshot(lead.clips[0]), original);
+  assert.notEqual(copy.notes[0], lead.clips[0].notes[0]);
+
+  const moved = songs.placeClip(song, lead.id, original.id, target);
+  assert.deepEqual(snapshot(moved), {...original,startTick:target.startTick});
+  assert.equal(lead.clips.length, 0);
+  assert.equal(bass.clips.at(-1), moved);
+  const nudged = songs.placeClip(song, bass.id, moved.id, {...target,startTick:target.startTick + songs.PPQ / 4});
+  assert.equal(nudged.startTick - moved.startTick, 120);
+  assert.equal(bass.clips.length, 3);
+  assert.doesNotThrow(() => songs.compile(song));
+});
+
+test('clip placement rejects incompatible lanes, invalid positions, duplicate IDs and capacity overruns atomically', () => {
+  const song = score(), [bass, lead] = song.tracks;
+  song.tracks.push({id:'audio', name:'Audio', type:'audio', clips:[]});
+  const clipId = lead.clips[0].id;
+  for (const destination of [
+    {trackId:'audio',startTick:0}, {trackId:'missing',startTick:0},
+    {trackId:bass.id,startTick:-1}, {trackId:bass.id,startTick:52321},
+    {trackId:bass.id,startTick:0,copyId:bass.clips[0].id},
+  ]) {
+    const before = snapshot(song);
+    assert.throws(() => songs.placeClip(song, lead.id, clipId, destination));
+    assert.deepEqual(snapshot(song), before);
+  }
+
+  const first = bass.clips[0];
+  const full = [
+    {clips:Array.from({length:96}, (_, i) => ({...first,id:`full-${i}`,notes:[]})), failure:/클립 수/},
+    {clips:[{...first,lengthTicks:2048,notes:Array.from({length:2048}, (_, tick) =>
+      ({tick,durationTicks:1,pitch:60,velocity:1}))}], failure:/2,048개/},
+    {clips:[{...first,notes:Array.from({length:128}, (_, pitch) =>
+      ({tick:0,durationTicks:480,pitch,velocity:1}))}], failure:/128개/},
+  ];
+  for (const {clips,failure} of full) {
+    bass.clips = clips;
+    assert.doesNotThrow(() => songs.compile(song));
+    const destination = {trackId:bass.id,startTick:first.startTick};
+    const before = snapshot(song);
+    assert.throws(() => songs.checkClipPlacement(song, lead.id, clipId, {...destination,copy:true}), failure);
+    assert.throws(() => songs.placeClip(song, lead.id, clipId, destination), failure);
+    assert.deepEqual(snapshot(song), before);
+  }
+});
+
+test('audio clip placement keeps the WAV reference, source offset and independent fades', async () => {
+  const song = score();
+  const source = {id:'source',name:'Source',type:'audio',clips:[]};
+  const target = {id:'target',name:'Target',type:'audio',clips:[]};
+  const asset = await songs.assetFromFile(new File([wav(48000)], 'Source.wav'));
+  source.clips.push({id:'wav', name:'WAV', startTick:30720, lengthTicks:480, assetId:asset.id, offsetSeconds:.125});
+  song.tracks.push(source, target);
+  song.assets.push(asset);
+  songs.setClipFades(song, source.id, 'wav', 120, 60);
+  const before = snapshot(song);
+  const copy = songs.placeClip(song, source.id, 'wav', {trackId:target.id,startTick:31200,copyId:'wav-copy'});
+  const moved = songs.placeClip(song, source.id, 'wav', {trackId:target.id,startTick:31680});
+  assert.equal(source.clips.length, 0);
+  assert.deepEqual(snapshot(song.assets), before.assets);
+  for (const clip of [copy,moved]) {
+    const expected = {...before.tracks[2].clips[0],id:clip.id,startTick:clip.startTick};
+    assert.deepEqual(snapshot(clip), expected);
+  }
+  assert.notEqual(copy.gainEnvelope[0], moved.gainEnvelope[0]);
+  assert.doesNotThrow(() => songs.compile(song));
 });
 
 test('quantizing a selection uses clip-local sixteenths and preserves note values and lengths', () => {

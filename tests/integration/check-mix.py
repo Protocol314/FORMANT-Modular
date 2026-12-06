@@ -120,7 +120,7 @@ def verify_export(page, song):
         page.locator('#song-save').click()
     contents = download.value.path().read_bytes()
     saved = json.loads(contents)
-    assert saved['schemaVersion'] == '1.2.0'
+    assert saved['schemaVersion'] == page.evaluate('FormantSong.VERSION')
     assert saved['tracks'][0]['mix']['sendA'] == .4 and saved['tracks'][2]['mix']['latencyMs'] == 3
     assert saved['mix'] == song['mix']
     page.locator('#song-open-file').set_input_files({

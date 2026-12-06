@@ -47,6 +47,10 @@ def verify_audio(page):
         const read = seconds => full[Math.round(seconds * sampleRate)];
         const fade = [read(.25), read(.5), read(1), read(1.5), read(3)];
         [.0625,.125,.1875,.25,.125].forEach((expected,i) => compare(fade[i], expected));
+        const midFadeCut = await render(audio, {endTick:721});
+        const midFadeCutDelta = difference(full, midFadeCut);
+        compare(midFadeCut.length, 8017, 0);
+        compare(midFadeCutDelta, 0, .000001);
         const sought = await render(audio, {startTick:720});
         const seekDelta = difference(full, sought, sampleRate);
         compare(seekDelta, 0, .00004);
@@ -86,7 +90,8 @@ def verify_audio(page):
         const fractalDelta = difference(fractal, await printFractal());
         if (!(fractalPeak > .00001)) throw new Error('Fractal Steps capture is silent');
         compare(fractalDelta, 0, .000001);
-        return {fade, seekDelta, splitDelta, automationRatio, afterSeek, capturedFrames:captured.length,fractalPeak,fractalDelta};
+        return {fade, midFadeCutDelta, seekDelta, splitDelta, automationRatio, afterSeek,
+            capturedFrames:captured.length,fractalPeak,fractalDelta};
       } finally { await engine.dispose(); }
     }""")
 
@@ -180,7 +185,7 @@ def verify_editing(page):
         'name':'legacy.song.json','mimeType':'application/json','buffer':json.dumps(legacy).encode(),
     })
     expect(page.locator('#song-name')).to_have_value('DAW2 legacy')
-    assert page.evaluate('FormantUI.getSong().schemaVersion') == '1.2.0'
+    assert page.evaluate('FormantUI.getSong().schemaVersion === FormantSong.VERSION')
 
 
 def main():

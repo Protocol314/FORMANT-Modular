@@ -36,6 +36,19 @@
     return metadata(a) === metadata(b);
   }
 
+  function liveEditTracks(before, after) {
+    const withoutLiveFields = song => ({
+      ...song, name:'', tracks:song.tracks.map(({name, clips, ...track}) => ({
+        ...track, clips:clips.map(({name, startTick, notes, ...clip}) => clip),
+      })),
+    });
+    if (!sameSong(withoutLiveFields(before), withoutLiveFields(after))) return null;
+    return after.tracks.filter((track, index) => track.clips.some((clip, clipIndex) => {
+      const prior = before.tracks[index].clips[clipIndex];
+      return clip.startTick !== prior.startTick || JSON.stringify(clip.notes) !== JSON.stringify(prior.notes);
+    })).map(track => track.id);
+  }
+
   function mount(host, {onOpenRack, getRackPatch, onPlay} = {}) {
     const model = root.FormantSong;
     const recovery = root.FormantSongRecovery?.create();
@@ -73,6 +86,7 @@
           </div>
           <label class="song-bars-label">전체 마디 <input type="number" id="song-bars" min="1" value="32"></label>
           <p class="song-status song-record-phase" id="song-record-phase" role="status" data-phase="idle"></p>
+          <p class="song-status song-take-preview" id="song-take-preview-status" role="status"></p>
           <div class="song-record-keys" id="song-record-keys" hidden>
             <p>건반을 누르거나 표시된 컴퓨터 키로 연주하세요.</p>
             <div class="song-record-pads" id="song-record-pads" role="group" aria-label="녹음 건반"></div>
@@ -89,8 +103,13 @@
           <div class="song-scroll" tabindex="0" aria-label="마디와 트랙">
             <div class="song-timeline" id="song-timeline"></div>
           </div>
+          <p class="song-status" id="song-drop-status" role="status">클립에서 ←·→로 16분음표 한 칸 이동 · Alt/Option을 누른 채 드래그해 복사</p>
           <p class="song-status" id="song-status" role="status"></p>
         </div>
+        <section class="song-section song-takes" id="song-takes" aria-labelledby="song-take-heading" hidden>
+          <div class="song-timeline-top"><h2 id="song-take-heading">테이크</h2></div>
+          <div class="song-take-groups" id="song-take-groups"></div>
+        </section>
         <details class="song-section song-map song-mixer" id="song-mixer">
           <summary>믹서</summary>
           <div class="song-mix-layout">
@@ -286,6 +305,12 @@
     let cursor = {pitch:60, tick:0}, pianoClip = null, frame = 0, busy = '';
     let importTrack = null, fileRequest = 0, playRequest = 0, pausedLoop;
     let recording = null, exportJob = null;
+    let takePreview = null, takeRows = [], takeActionState;
+    let clipDrag = null;
+    const dropStatus = $('#song-drop-status'), dropHelp = dropStatus.textContent;
+    const dropPreview = element('div', undefined, 'song-drop-preview');
+    dropPreview.id = 'song-drop-preview';
+    dropPreview.setAttribute('aria-hidden', 'true');
     const exportStart = $('#song-export-start'), exportCancel = $('#song-export-cancel');
     const exportOptions = $('#song-export-options'), exportResults = $('#song-export-results');
     const exportWarning = $('#song-export-warning'), exportContinue = $('#song-export-continue');
@@ -301,6 +326,7 @@
     let audio;
     audio = root.FormantSongAudio.create({onStateChange: state => {
       if (!audio) return;
+      if (['stopped','ended','error'].includes(state.state)) takePreview = null;
       const startingLoop = recording?.loop && state.state === 'playing' && !recording.started;
       if (startingLoop) recording.started = true;
       updateTransport(state);
@@ -381,16 +407,27 @@
       return Boolean(recording) || busy === 'capture' || busy === 'finish-take';
     }
 
-    function replaceSong(next, changed, {mixOnly = false, metadataOnly = false} = {}) {
-      if (!metadataOnly && ['playing','paused','loading'].includes(audio.position().state) && !(mixOnly && audio.applyCompiledMix(next))) {
-        cursorTick = audio.position().tick;
-        void Promise.resolve(audio.stop()).catch(handleError);
-        if (mixOnly) report('신호 경로가 바뀌어 재생을 정지했습니다. 다음 재생부터 적용됩니다.', false, '#song-mix-status');
-        else report('변경된 편곡은 다음 재생부터 적용됩니다.');
+    function replaceSong(next, changed, {mixOnly = false, history, selection} = {}) {
+      const liveTracks = mixOnly ? null : liveEditTracks(compiled.song, next.song);
+      const metadataOnly = liveTracks?.length === 0;
+      if (!metadataOnly && ['playing','paused','loading'].includes(audio.position().state)) {
+        const applied = mixOnly ? audio.applyCompiledMix(next) : liveTracks && audio.applyCompiledArrangement(next, liveTracks);
+        if (!applied) {
+          cursorTick = audio.position().tick;
+          audio.stop();
+          if (mixOnly) report('신호 경로가 바뀌어 재생을 정지했습니다. 다음 재생부터 적용됩니다.', false, '#song-mix-status');
+          else report('변경된 편곡은 다음 재생부터 적용됩니다.');
+        }
       }
       if (!metadataOnly && (exportJob || exportResults.childElementCount)) invalidateExport('편곡이 바뀌었습니다. WAV를 다시 만드세요.');
       compiled = next;
       dirty = changed;
+      if (history) ({done, undone} = history);
+      if (selection) {
+        if (selectedClip !== selection.clipId) selectNoteIndices([]);
+        selectedTrack = selection.trackId;
+        selectedClip = selection.clipId;
+      }
       if (mixOnly) {
         renderMixer();
         updateTransport();
@@ -400,7 +437,7 @@
       }
     }
 
-    function edit(mutator, {mixOnly = false, metadataOnly = false} = {}) {
+    function edit(mutator, {mixOnly = false, selection} = {}) {
       try {
         if (recoveryLoading) return false;
         if (takePending()) throw new Error('녹음이나 캡처가 끝난 뒤 편곡을 변경하세요.');
@@ -413,9 +450,9 @@
         if (mixOnly) report('', false, '#song-mix-status');
         if (sameSong(song, next.song)) return true;
         const past = [...done, song];
-        done = root.FormantSongRecovery?.bound({done:past, current:next.song, undone:[]}).done ?? past.slice(-20);
-        undone = [];
-        replaceSong(next, true, {mixOnly, metadataOnly});
+        const history = root.FormantSongRecovery?.bound({done:past, current:next.song, undone:[]}) ??
+          {done:past.slice(-20), undone:[]};
+        replaceSong(next, true, {mixOnly, history, selection});
         queueRecovery();
         return true;
       } catch (error) {
@@ -432,16 +469,18 @@
       try {
         const next = model.compile(target);
         const {song} = compiled;
-        done = redo ? [...done, song] : done.slice(0, -1);
-        undone = redo ? undone.slice(0, -1) : [...undone, song];
-        replaceSong(next, true);
+        const history = {done:redo ? [...done, song] : done.slice(0, -1),
+          undone:redo ? undone.slice(0, -1) : [...undone, song]};
+        replaceSong(next, true, {history});
         queueRecovery();
         report(redo ? '변경을 다시 적용했습니다.' : '마지막 변경을 취소했습니다.');
       } catch (error) { handleError(error); }
     }
 
     function normalizeSelection() {
-      const track = currentTrack() || compiled.song.tracks[0];
+      const owner = !currentClip() && selectedClip &&
+        compiled.song.tracks.find(track => track.clips.some(clip => clip.id === selectedClip));
+      const track = owner || currentTrack() || compiled.song.tracks[0];
       selectedTrack = track?.id ?? null;
       if (!currentClip()) selectedClip = track?.clips[0]?.id ?? null;
       selectNoteIndices([...selectedNotes].filter(index => currentClip()?.notes?.[index]));
@@ -476,6 +515,9 @@
       const tick = positionTick(state);
       const armed = Boolean(recording);
       const loop = $('#song-loop-enabled').checked;
+      const hasContent = compiled.song.tracks.some(track => track.clips.length ||
+        track.takeGroups?.some(group => group.activeTakeId !== null));
+      const resumable = state.state === 'paused' && Boolean(takePreview);
       for (const selector of ['#song-loop-enabled','#song-loop-start','#song-loop-end']) $(selector).disabled = armed;
       $('#song-record-count-in').disabled = !supportsAudio || armed || !loop;
       const lockHistory = recoveryLoading || takePending();
@@ -483,9 +525,10 @@
       $('#song-redo').disabled = lockHistory || !undone.length;
       $('#song-position').textContent = timeLabel(Math.max(0, tick));
       $('#song-timeline').style.setProperty('--song-playhead', 100 * tick / compiled.lengthTicks + '%');
-      $('#song-play').disabled = !supportsAudio || armed || active || state.state === 'loading' || Boolean(busy) || !compiled.song.tracks.some(track => track.clips.length);
+      $('#song-play').disabled = !supportsAudio || armed || active || state.state === 'loading' || Boolean(busy) ||
+        !(hasContent || resumable);
       $('#song-pause').disabled = !active || armed;
-      $('#song-stop').disabled = !armed && !active && !['paused','loading'].includes(state.state) && !tick;
+      $('#song-stop').disabled = !armed && !takePreview && !active && !['paused','loading'].includes(state.state) && !tick;
       const record = $('#song-record-notes');
       const noteArmed = recording?.type === 'notes', audioArmed = recording?.type === 'audio';
       record.disabled = !supportsAudio || recoveryLoading || audioArmed || (!noteArmed && (Boolean(busy) || !canRecord(currentTrack())));
@@ -493,7 +536,7 @@
       record.setAttribute('aria-pressed', String(noteArmed));
       const recordAudio = $('#song-record-audio');
       recordAudio.disabled = !supportsAudio || recoveryLoading || noteArmed ||
-        (!audioArmed && (Boolean(busy) || (!active && !loop) || currentTrack()?.type !== 'rack'));
+        (!audioArmed && (Boolean(busy) || ((!active || takePreview) && !loop) || currentTrack()?.type !== 'rack'));
       recordAudio.textContent = audioArmed ? (recording.loop ? '오디오 테이크 취소' : '오디오 녹음 마치기') :
         (loop ? '랙 오디오 루프 녹음' : '랙 오디오 녹음');
       recordAudio.setAttribute('aria-pressed', String(audioArmed));
@@ -512,7 +555,8 @@
       if (phase.textContent !== phaseText) phase.textContent = phaseText;
       const capture = $('#song-capture-rack');
       if (capture) capture.disabled = !supportsAudio || armed || Boolean(busy);
-      exportStart.disabled = !supportsAudio || armed || Boolean(busy || exportJob) || !compiled.song.tracks.some(track => track.clips.length);
+      exportStart.disabled = !supportsAudio || armed || Boolean(busy || exportJob) || !hasContent;
+      updateTakeActions();
       if (state.error) report(state.error, true);
       if ((!active && !countIn) || host.hidden) {
         root.cancelAnimationFrame(frame);
@@ -529,8 +573,9 @@
 
     async function seek(tick) {
       if (recording) return report('노트 녹음을 마친 뒤 재생 위치를 옮길 수 있습니다.', true);
-      cursorTick = Math.max(0, Math.min(compiled.lengthTicks, Math.round(tick)));
       try {
+        if (takePreview) await stop();
+        cursorTick = Math.max(0, Math.min(compiled.lengthTicks, Math.round(tick)));
         await audio.seek(cursorTick);
         updateTransport();
       } catch (error) { handleError(error); }
@@ -539,6 +584,7 @@
     function renderTimeline() {
       const {barStarts, lengthTicks, song} = compiled;
       const timeline = $('#song-timeline');
+      cancelClipDrag();
       timeline.style.setProperty('--song-lane-width', Math.max(500, song.bars * 34) + 'px');
       timeline.replaceChildren();
       const header = element('div', '트랙', 'song-track-head song-ruler-head');
@@ -588,7 +634,9 @@
           addNoteClip(Math.max(0, Math.round(tick / gridTicks) * gridTicks));
         });
         for (const clip of track.clips) {
-          const block = button(clip.name, () => { if (!block.dragged) selectClip(track.id, clip.id, true); }, 'song-clip');
+          const block = button(clip.name, event => {
+            if (!block.dragged || !event.detail) selectClip(track.id, clip.id, true);
+          }, 'song-clip');
           block.classList.add(color);
           const chosen = track.id === selectedTrack && clip.id === selectedClip;
           block.dataset.songClipId = clip.id;
@@ -597,10 +645,10 @@
           block.style.width = 100 * clip.lengthTicks / lengthTicks + '%';
           block.setAttribute('aria-pressed', String(chosen));
           block.setAttribute('aria-label', clip.name + ', ' + timeLabel(clip.startTick));
+          block.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight');
           block.title = clip.name + ' · ' + timeLabel(clip.startTick);
           if (track.type === 'rack') block.append(noteThumbnail(clip));
           else block.append(element('small', clip.gainEnvelope ? '오디오 · 페이드' : '오디오'));
-          enableClipDrag(block, track, clip, lane);
           lane.append(block);
         }
         body.append(lane);
@@ -622,38 +670,116 @@
       return miniature;
     }
 
-    function enableClipDrag(block, track, clip, lane) {
-      let drag, moved = false;
-      function cancel() {
-        drag = null;
-        block.style.left = 100 * clip.startTick / compiled.lengthTicks + '%';
+    function locateClip(target) {
+      const block = target.closest('[data-song-clip-id]');
+      if (!block) return null;
+      const lane = block.closest('[data-song-track-lane]');
+      const trackId = lane.dataset.songTrackLane;
+      const clip = findTrack(compiled.song, trackId)?.clips.find(item => item.id === block.dataset.songClipId);
+      return clip && {block,lane,trackId,clip};
+    }
+
+    function tickAtPointer(lane, clientX) {
+      const bounds = lane.getBoundingClientRect();
+      return (clientX - bounds.left) / bounds.width * compiled.lengthTicks;
+    }
+
+    function clearDropPreview(message = dropHelp, error = false) {
+      dropPreview.remove();
+      report(message, error, '#song-drop-status');
+    }
+
+    function cancelClipDrag(event) {
+      const drag = clipDrag;
+      if (!drag || (event && event.pointerId !== drag.id)) return;
+      clipDrag = null;
+      if (drag.block.hasPointerCapture(drag.id)) drag.block.releasePointerCapture(drag.id);
+      clearDropPreview();
+    }
+
+    function startClipDrag(event) {
+      if (event.button !== 0 || !event.isPrimary || clipDrag) return;
+      const source = locateClip(event.target);
+      if (!source) return;
+      source.block.dragged = false;
+      if (takePending()) return;
+      const {clientX,clientY,pointerId} = event;
+      clipDrag = {...source, id:pointerId, x:clientX, y:clientY,
+        offset:tickAtPointer(source.lane, clientX) - source.clip.startTick};
+      source.block.setPointerCapture(pointerId);
+    }
+
+    function updateClipDrop(event) {
+      const drag = clipDrag;
+      if (!drag || event.pointerId !== drag.id) return;
+      drag.pointer = {pointerId:event.pointerId,clientX:event.clientX,clientY:event.clientY,altKey:event.altKey};
+      if (!drag.block.dragged && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
+      drag.block.dragged = true;
+      const lane = root.document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-song-track-lane]');
+      if (!lane || !$('#song-timeline').contains(lane)) {
+        if (drag.target !== null) clearDropPreview('클립을 놓을 트랙을 가리키세요.');
+        drag.target = null;
+        return;
       }
-      block.addEventListener('pointerdown', event => {
-        if (event.button !== 0 || !event.isPrimary) return;
-        block.dragged = moved = false;
-        drag = {x:event.clientX, id:event.pointerId, song:compiled.song};
-        block.setPointerCapture(event.pointerId);
-      });
-      block.addEventListener('pointermove', event => {
-        if (!drag || event.pointerId !== drag.id || drag.song !== compiled.song) return;
-        if (!moved && Math.abs(event.clientX - drag.x) < 5) return;
-        block.dragged = moved = true;
-        const delta = (event.clientX - drag.x) / lane.clientWidth * compiled.lengthTicks;
-        drag.tick = Math.max(0, Math.min(compiled.lengthTicks - clip.lengthTicks, Math.round((clip.startTick + delta) / gridTicks) * gridTicks));
-        block.style.left = 100 * drag.tick / compiled.lengthTicks + '%';
-      });
-      block.addEventListener('pointerup', event => {
-        if (!drag || event.pointerId !== drag.id) return;
-        const {song, tick} = drag;
-        cancel();
-        root.setTimeout(() => { block.dragged = false; }, 0);
-        if (!moved || tick === undefined || song !== compiled.song || tick === clip.startTick) return;
-        selectedTrack = track.id;
-        selectedClip = clip.id;
-        edit(draft => { findClip(draft).startTick = tick; });
+      const trackId = lane.dataset.songTrackLane;
+      const snapped = Math.round((tickAtPointer(lane, event.clientX) - drag.offset) / gridTicks) * gridTicks;
+      const startTick = Math.max(0, Math.min(compiled.lengthTicks - drag.clip.lengthTicks, snapped));
+      const copy = event.altKey;
+      if (drag.target?.trackId === trackId && drag.target.startTick === startTick && drag.target.copy === copy) return;
+      const target = {trackId,startTick,copy};
+      let reason = '';
+      try { model.checkClipPlacement(compiled.song, drag.trackId, drag.clip.id, target); }
+      catch (error) { reason = error.message; }
+      drag.target = {...target,reason};
+      const mode = copy ? 'copy' : 'move';
+      Object.assign(dropPreview.dataset, {trackId,startTick,mode,valid:String(!reason)});
+      dropPreview.style.left = 100 * startTick / compiled.lengthTicks + '%';
+      dropPreview.style.width = 100 * drag.clip.lengthTicks / compiled.lengthTicks + '%';
+      lane.append(dropPreview);
+      const location = findTrack(compiled.song, trackId).name + ' · ' + timeLabel(startTick) + ' · ' + startTick + '틱';
+      const label = (copy ? '복사' : '이동') + ' · ' + location;
+      report(reason ? label + ' · ' + reason : label, Boolean(reason), '#song-drop-status');
+    }
+
+    function placeTimelineClip(source, {trackId,startTick,copy = false}) {
+      if (!copy && trackId === source.trackId && startTick === source.clip.startTick) return;
+      const copyId = copy ? newId('clip') : undefined;
+      const selection = {trackId,clipId:copyId ?? source.clip.id};
+      report('');
+      if (edit(draft => model.placeClip(draft, source.trackId, source.clip.id, {trackId,startTick,copyId}), {selection})) {
         focusSelection();
-      });
-      block.addEventListener('pointercancel', () => { cancel(); block.dragged = false; });
+      }
+    }
+
+    function finishClipDrag(event) {
+      const drag = clipDrag;
+      if (!drag || event.pointerId !== drag.id) return;
+      updateClipDrop(event);
+      cancelClipDrag();
+      if (!drag.block.dragged) return;
+      root.setTimeout(() => { drag.block.dragged = false; }, 0);
+      if (drag.target?.reason) report(drag.target.reason, true);
+      else if (drag.target) placeTimelineClip(drag, drag.target);
+    }
+
+    function handleTimelineKey(event) {
+      if (event.key === 'Escape' && clipDrag) {
+        event.preventDefault();
+        cancelClipDrag();
+        return;
+      }
+      if (!['ArrowLeft','ArrowRight'].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const source = locateClip(event.target);
+      if (!source) return;
+      event.preventDefault();
+      const startTick = source.clip.startTick + (event.key === 'ArrowLeft' ? -gridTicks : gridTicks);
+      placeTimelineClip(source, {trackId:source.trackId,startTick});
+    }
+
+    function updateClipModifier(event) {
+      if (event.key !== 'Alt' || !clipDrag?.pointer || !clipDrag.block.dragged) return;
+      event.preventDefault();
+      updateClipDrop({...clipDrag.pointer, altKey:event.altKey});
     }
 
     function focusSelection(trackOnly = false) {
@@ -683,6 +809,87 @@
 
     function findTrack(draft, id = selectedTrack) { return draft.tracks.find(track => track.id === id); }
     function findClip(draft) { return findTrack(draft).clips.find(clip => clip.id === selectedClip); }
+
+    function compareTake(track, group, take) {
+      const takeId = take?.id ?? null, label = take?.name ?? '원래 편곡';
+      if (takePreview?.groupId === group.id && takePreview.trackId === track.id && takePreview.takeId === takeId) {
+        cursorTick = group.startTick;
+        void stop().catch(handleError);
+        return;
+      }
+      void play({
+        trackId:track.id, groupId:group.id, takeId, label:track.name + ' · ' + label,
+        loop:{startTick:group.startTick,endTick:group.startTick + group.lengthTicks},
+      });
+    }
+
+    function adoptTake(track, group, take) {
+      if (edit(draft => model.selectTake(draft, track.id, group.id, take?.id ?? null))) {
+        report((take?.name ?? '원래 편곡') + '을 채택했습니다.');
+        takeRows.find(row => row.groupId === group.id && row.takeId === (take?.id ?? null))
+          ?.audition.focus({preventScroll:true});
+      }
+    }
+
+    function updateTakeActions() {
+      const locked = recoveryLoading || takePending() || Boolean(busy);
+      if (takeActionState?.locked === locked && takeActionState.preview === takePreview) return;
+      takeActionState = {locked,preview:takePreview};
+      $('#song-take-preview-status').textContent = takePreview ? '비교 재생 · ' + takePreview.label : '';
+      for (const {row, audition, adopt, trackId, groupId, takeId, active} of takeRows) {
+        const preview = takePreview?.trackId === trackId && takePreview.groupId === groupId && takePreview.takeId === takeId;
+        row.dataset.auditioning = String(preview);
+        audition.setAttribute('aria-pressed', String(preview));
+        audition.disabled = locked || !supportsAudio;
+        adopt.disabled = locked || active;
+      }
+    }
+
+    function renderTakeGroups() {
+      const track = currentTrack();
+      const groups = track?.takeGroups ?? [];
+      const panel = $('#song-takes');
+      const container = $('#song-take-groups');
+      panel.hidden = !groups.length;
+      container.replaceChildren();
+      takeRows = [];
+      takeActionState = null;
+      if (!groups.length) return;
+      $('#song-take-heading').textContent = '테이크 · ' + track.name;
+      for (const group of groups) {
+        const section = element('fieldset', undefined, 'song-take-group');
+        section.dataset.songTakeGroup = group.id;
+        const {barStarts} = compiled;
+        const endTick = group.startTick + group.lengthTicks;
+        const firstBar = barStarts.indexOf(group.startTick) + 1;
+        const lastBar = barStarts.indexOf(endTick);
+        const label = firstBar > 0 && lastBar >= firstBar
+          ? firstBar + '–' + lastBar + '마디'
+          : timeLabel(group.startTick) + '부터 ' + timeLabel(endTick) + ' 직전';
+        section.append(element('legend', label));
+        for (const take of [null, ...group.takes]) {
+          const takeId = take?.id ?? null, active = group.activeTakeId === takeId;
+          const label = take?.name ?? '원래 편곡';
+          const row = element('div', undefined, 'song-take-row');
+          row.dataset.songTakeId = takeId ?? '';
+          row.dataset.active = String(active);
+          const name = element('span', label, 'song-take-name');
+          if (take) {
+            name.append(element('small', take.type === 'notes' ? '노트 ' + take.notes.length + '개' : '랙 PCM'));
+          }
+          const audition = button('비교 재생', () => compareTake(track,group,take));
+          audition.dataset.songTakeAudition = '';
+          audition.setAttribute('aria-label', label + ' 비교 재생');
+          const adopt = button(active ? '채택됨' : '채택', () => adoptTake(track,group,take));
+          adopt.dataset.songTakeAdopt = '';
+          adopt.setAttribute('aria-label', label + (active ? ' 채택됨' : ' 채택'));
+          row.append(name, audition, adopt);
+          section.append(row);
+          takeRows.push({row,audition,adopt,trackId:track.id,groupId:group.id,takeId,active});
+        }
+        container.append(section);
+      }
+    }
 
     function addTrack(type) {
       const id = newId('track'), name = (type === 'rack' ? '랙 ' : '오디오 ') + (compiled.song.tracks.filter(track => track.type === type).length + 1);
@@ -920,7 +1127,9 @@
     }
 
     function removeTrack(track) {
-      if (track.clips.length && !root.confirm(track.name + '의 클립도 함께 삭제할까요?')) return;
+      const confirmation = track.takeGroups?.length ? '의 클립과 테이크를 함께 삭제할까요?' :
+        track.clips.length ? '의 클립도 함께 삭제할까요?' : '';
+      if (confirmation && !root.confirm(track.name + confirmation)) return;
       edit(draft => {
         draft.tracks = draft.tracks.filter(item => item.id !== track.id);
         forgetAssets(draft);
@@ -928,7 +1137,7 @@
     }
 
     function forgetAssets(draft) {
-      const used = new Set(draft.tracks.flatMap(track => track.clips.map(clip => clip.assetId)));
+      const used = model.referencedAssetIds(draft);
       draft.assets = draft.assets.filter(asset => used.has(asset.id));
     }
 
@@ -1226,8 +1435,9 @@
           throw new Error('WAV 세트가 256 MiB를 초과합니다. 구간, 트랙 수, 샘플 레이트 또는 비트 깊이를 줄이세요.');
         }
         const ready = [];
+        const rendering = startTick > 0 ? '앞 마디부터 WAV 렌더링 중' : 'WAV 렌더링 중';
         for (const [index, file] of files.entries()) {
-          report(`WAV 렌더링 중 (${index + 1}/${files.length}) · ${file.label}`, false, '#song-export-status');
+          report(`${rendering} (${index + 1}/${files.length}) · ${file.label}`, false, '#song-export-status');
           const pcm = await audio.render(song, {startTick, endTick, sampleRate, tailSeconds, output:file.output});
           job.signal.throwIfAborted();
           if (format !== 'float32') {
@@ -1309,6 +1519,7 @@
       }
       $('#song-add-rack').disabled = $('#song-add-audio').disabled = recoveryLoading || song.tracks.length >= (model.MAX_TRACKS ?? 8);
       renderTimeline();
+      renderTakeGroups();
       renderClipEditor();
       renderMap();
       renderAutomation();
@@ -1528,50 +1739,41 @@
       let armed;
       try {
         const range = loopRange(true);
-        if (compiled.song.tracks.length >= model.MAX_TRACKS) {
-          throw new Error('새 테이크를 저장할 트랙 자리가 필요합니다. 최대 ' + model.MAX_TRACKS + '트랙까지 사용할 수 있습니다.');
-        }
         const song = compiled.song;
+        const region = {startTick:range.startTick,lengthTicks:range.endTick - range.startTick};
+        const group = model.checkTakeRange(song, track.id, region);
         const countIn = $('#song-record-count-in').checked;
         armed = {type, track, song, loop:true, started:false, keyboard:type === 'audio' && canRecord(track)};
+        takePreview = null;
         recording = armed;
         updateTransport();
-        const group = await root.FormantAssets.hashBytes(new TextEncoder().encode(
-          [track.id,type,range.startTick,range.endTick].join(':')));
-        if (recording !== armed) return;
-        const prefix = 'loop-' + group.slice(0,24);
-        const belongs = item => item.id.startsWith(prefix + '-');
-        const archive = item => belongs(item) ? {...item,mix:{...item.mix,mute:true,solo:false}} : item;
         await onPlay?.();
         if (recording !== armed) return;
-        const take = await audio.recordLoop({...song, tracks:song.tracks.map(archive)},
-          {...range,trackId:track.id,kind:type,countIn});
+        const recorded = await audio.recordLoop(song, {...range,trackId:track.id,kind:type,countIn});
         if (recording !== armed) return;
-        if (type === 'notes' && !take.notes.length) return report('이 루프에는 녹음된 노트가 없습니다.');
+        if (type === 'notes' && !recorded.notes.length) return report('이 루프에는 녹음된 노트가 없습니다.');
 
-        let serial = song.tracks.filter(belongs).length + 1;
-        const nameFor = index => track.name.slice(0,90) + (type === 'notes' ? ' · 노트 테이크 ' : ' · 오디오 테이크 ') + index;
-        while (song.tracks.some(item => item.name === nameFor(serial))) serial++;
-        const name = nameFor(serial);
+        const alternatives = group?.takes ?? [];
+        let serial = alternatives.filter(item => item.type === type).length + 1;
+        const prefix = type === 'notes' ? '노트 테이크 ' : '오디오 테이크 ';
+        while (alternatives.some(item => item.name === prefix + serial)) serial++;
+        const name = prefix + serial;
         const asset = type === 'audio'
-          ? await model.assetFromFile(new File([take.blob], name + '.wav', {type:take.blob.type}))
+          ? await model.assetFromFile(new File([recorded.blob], track.name.slice(0,90) + ' · ' + name + '.wav',
+            {type:recorded.blob.type}))
           : null;
         if (recording !== armed || compiled.song !== song) return;
-        const clip = {id:newId('clip'), name, startTick:take.startTick, lengthTicks:take.lengthTicks,
-          ...(asset ? {assetId:asset.id} : {notes:take.notes})};
-        const lane = {id:newId(prefix), name, type:asset ? 'audio' : 'rack', clips:[clip], mix:{...track.mix,mute:false}};
-        if (!asset) {
-          lane.patch = track.patch;
-          if (track.automation) lane.automation = track.automation;
-        }
+        const take = {id:newId('take'),name,type,...(asset ? {assetId:asset.id} : {notes:recorded.notes})};
+        const groupId = group?.id ?? newId('take-group');
+        clearRecordKeys();
         recording = null;
         cursorTick = range.startTick;
         if (edit(draft => {
-          draft.tracks = draft.tracks.map(archive);
-          draft.tracks.push(lane);
           if (asset && !draft.assets.some(item => item.id === asset.id)) draft.assets.push({...asset,origin:'rack-capture'});
+          model.addTake(draft, track.id, {groupId,startTick:recorded.startTick,lengthTicks:recorded.lengthTicks,take});
         })) {
-          report(name + ' 저장됨.' + (song.tracks.some(belongs) ? ' 이전 테이크는 뮤트 상태로 보관했습니다.' : ''));
+          if (selectedTrack !== track.id) selectTrack(track.id);
+          report(name + ' 저장됨. 테이크에서 비교하고 채택할 수 있습니다.');
         }
       } catch (error) {
         if ((!armed || recording === armed) && error.name !== 'AbortError') handleError(error);
@@ -1604,6 +1806,7 @@
       if ($('#song-loop-enabled').checked) return recordLoop('notes', track);
       const armed = {type:'notes', song:compiled.song, track};
       const start = Math.round(positionTick());
+      takePreview = null;
       recording = armed;
       updateTransport();
       try {
@@ -1627,7 +1830,7 @@
       const track = currentTrack();
       if (recording || busy || !supportsAudio || track?.type !== 'rack') return;
       if ($('#song-loop-enabled').checked) return recordLoop('audio', track);
-      if (audio.position().state !== 'playing') return;
+      if (takePreview || audio.position().state !== 'playing') return;
       const armed = {type:'audio', song:compiled.song, track};
       recording = armed;
       updateTransport();
@@ -1733,28 +1936,36 @@
       }
     }
 
-    async function play() {
+    async function play(comparison = null) {
       if (busy || recording) return;
       const request = ++playRequest;
       const startingSong = compiled.song;
+      const priorComparison = takePreview;
       try {
         busy = 'play';
+        takePreview = comparison;
         updateTransport();
         const {lengthTicks} = compiled;
-        const loop = loopRange();
+        const loop = comparison?.loop ?? loopRange();
         const loopKey = JSON.stringify(loop);
         await onPlay?.();
         if (request !== playRequest || compiled.song !== startingSong) return;
         const state = audio.position();
-        if (state.state === 'paused' && pausedLoop === loopKey) return await audio.resume();
+        if (state.state === 'paused' && comparison === priorComparison &&
+            (comparison || pausedLoop === loopKey)) return await audio.resume();
         const position = positionTick(state);
-        const startTick = position >= lengthTicks ? 0 : position;
-        pausedLoop = loopKey;
-        await audio.play(compiled.song, {startTick,loop});
-        report('');
+        const startTick = comparison ? loop.startTick : position >= lengthTicks ? 0 : position;
+        const source = comparison ? {...startingSong, tracks:startingSong.tracks.map(track => track.id === comparison.trackId
+          ? {...track,takeGroups:track.takeGroups.map(group => group.id === comparison.groupId
+            ? {...group,activeTakeId:comparison.takeId} : group)}
+          : track)} : startingSong;
+        pausedLoop = comparison ? null : loopKey;
+        await audio.play(source, {startTick,loop});
+        if (request === playRequest) report('');
       } catch (error) { handleError(error); }
       finally {
         busy = '';
+        if (!['playing','paused'].includes(audio.position().state)) takePreview = null;
         updateTransport();
       }
     }
@@ -1762,8 +1973,10 @@
     async function stop() {
       if (recording) return finishRecording();
       playRequest++;
+      takePreview = null;
       const state = audio.position();
       if (['playing','loading','paused','ended'].includes(state.state)) await audio.stop();
+      else updateTransport();
     }
 
     async function openAudio(file, trackId, source) {
@@ -1835,6 +2048,16 @@
     click('#song-save', exportSong);
     click('#song-undo', () => moveHistory(false));
     click('#song-redo', () => moveHistory(true));
+    on('#song-timeline', 'pointerdown', startClipDrag);
+    on('#song-timeline', 'pointermove', updateClipDrop);
+    on('#song-timeline', 'pointerup', finishClipDrag);
+    on('#song-timeline', 'pointercancel', cancelClipDrag);
+    on('#song-timeline', 'lostpointercapture', cancelClipDrag);
+    on('#song-timeline', 'keydown', handleTimelineKey);
+    on('.song-scroll', 'scroll', () => { if (clipDrag?.pointer) updateClipDrop(clipDrag.pointer); });
+    root.addEventListener('keydown', updateClipModifier);
+    root.addEventListener('keyup', updateClipModifier);
+    root.addEventListener('blur', () => cancelClipDrag());
     root.addEventListener('keydown', event => {
       if (host.hidden || event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey ||
           event.target?.closest?.('input, textarea, select, [contenteditable]')) return;
@@ -1864,7 +2087,7 @@
     });
     click('#song-add-rack', () => addTrack('rack'));
     click('#song-add-audio', () => addTrack('audio'));
-    click('#song-play', () => void play());
+    click('#song-play', () => void play(audio.position().state === 'paused' ? takePreview : null));
     click('#song-pause', () => {
       void Promise.resolve(audio.pause()).catch(handleError);
     });
@@ -1902,11 +2125,10 @@
     submit('#song-clip-form', () => {
       const clip = currentClip(), startTick = number('#song-clip-start'), length = number('#song-clip-length');
       if (!clip) return;
-      const metadataOnly = startTick === clip.startTick && length === clip.lengthTicks;
       edit(draft => {
         if (length !== clip.lengthTicks) model.resizeClip(draft, selectedTrack, selectedClip, length);
         Object.assign(findClip(draft), {name:$('#song-clip-name').value.trim(), startTick});
-      }, {metadataOnly});
+      });
     });
     click('#song-use-split-playhead', () => setValue('#song-split-tick', Math.round(positionTick())));
     click('#song-split-clip', () => {
@@ -2028,6 +2250,7 @@
     return Object.freeze({
       open() { render(); },
       close() {
+        cancelClipDrag();
         cursorTick = positionTick();
         root.cancelAnimationFrame(frame);
         frame = 0;

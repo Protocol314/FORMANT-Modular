@@ -2,15 +2,19 @@
 (function (root) {
   'use strict';
 
-  const VERSION = '1.2.0';
+  const VERSION = '1.3.0';
   const DAW2_VERSION = '1.0.0';
   const DAW3_VERSION = '1.1.0';
+  const DAW5_VERSION = '1.2.0';
   const PPQ = 480;
   const MAX_BARS = 128;
   const MAX_TRACKS = 8;
   const MAX_CLIPS = 96;
   const MAX_NOTES = 2048;
   const MAX_HELD_NOTES = 128;
+  const MAX_TAKE_GROUPS = MAX_BARS / 4;
+  const MAX_TAKES = 32;
+  const MIN_TAKE_TICKS = PPQ;
   const MAX_AUDIO_BYTES = 12 * 1024 ** 2;
   const MAX_ASSET_BYTES = 24 * 1024 ** 2;
   const MAX_PROJECT_BYTES = 36 * 1024 ** 2;
@@ -207,17 +211,22 @@
       return {...clip, gainEnvelope};
     }
 
-    requireValue(list(clip.notes, 0, MAX_NOTES), '노트 클립의 노트 수를 확인하세요.');
-    const notes = clip.notes.map(note => {
-      requireValue(fields(note, ['tick','durationTicks','pitch','velocity']) && integer(note.tick, 0, clip.lengthTicks - 1) &&
-        integer(note.durationTicks, 1, clip.lengthTicks - note.tick) && integer(note.pitch, 0, 127) && number(note.velocity, 0, 1),
+    return {...clip, notes:copyNotes(clip.notes, clip.lengthTicks)};
+  }
+
+  function copyNotes(notes, lengthTicks) {
+    requireValue(list(notes, 0, MAX_NOTES), '노트 클립의 노트 수를 확인하세요.');
+    return notes.map(note => {
+      requireValue(fields(note, ['tick','durationTicks','pitch','velocity']) && integer(note.tick, 0, lengthTicks - 1) &&
+        integer(note.durationTicks, 1, lengthTicks - note.tick) && integer(note.pitch, 0, 127) && number(note.velocity, 0, 1),
       '클립 범위 안에서 노트의 위치, 길이, 음정과 벨로시티를 확인하세요.');
       return {...note};
     });
-    return {...clip, notes};
   }
 
   function checkNoteCapacity(clips) {
+    const notes = clips.reduce((sum, clip) => sum + clip.notes.length, 0);
+    requireValue(notes <= MAX_NOTES, '랙 트랙마다 최대 2,048개 노트를 배치할 수 있습니다.');
     const changes = [];
     for (const clip of clips) {
       for (const note of clip.notes) {
@@ -232,6 +241,48 @@
       held += direction;
       requireValue(held <= MAX_HELD_NOTES, '랙 트랙마다 동시에 유지할 수 있는 노트는 최대 128개입니다.');
     }
+  }
+
+  function validTakeRange(startTick, lengthTicks, songLength) {
+    // Four bars of the shortest supported meter fit in one quarter-note.
+    return integer(startTick, 0, songLength - MIN_TAKE_TICKS) &&
+      integer(lengthTicks, MIN_TAKE_TICKS, songLength - startTick);
+  }
+
+  function copyTake(take, lengthTicks, assets, seen) {
+    const notes = take?.type === 'notes';
+    requireValue(fields(take, ['id','name','type',notes ? 'notes' : 'assetId']) &&
+      (notes || take.type === 'audio') && id(take.id) && name(take.name) && !seen.has(take.id),
+    '테이크 이름, 유형, ID가 올바른지 확인하세요.');
+    seen.add(take.id);
+    if (notes) {
+      const result = copyNotes(take.notes, lengthTicks);
+      requireValue(result.length > 0, '녹음된 노트가 있는 테이크를 저장하세요.');
+      checkNoteCapacity([{startTick:0, notes:result}]);
+      return {...take, notes:result};
+    }
+    requireValue(assets.get(take.assetId)?.mime === 'audio/wav', '테이크의 WAV 원본을 확인하세요.');
+    return {...take};
+  }
+
+  function copyTakeGroups(groups, songLength, assets, groupIds, takeIds) {
+    requireValue(list(groups, 0, MAX_TAKE_GROUPS), '랙 트랙의 테이크 구간은 최대 32개입니다.');
+    const checked = groups.map(group => {
+      requireValue(fields(group, ['id','startTick','lengthTicks','activeTakeId','takes']) &&
+        id(group.id) && !groupIds.has(group.id) && validTakeRange(group.startTick, group.lengthTicks, songLength) &&
+        list(group.takes, 1, MAX_TAKES), '테이크 구간, ID 또는 녹음 수를 확인하세요.');
+      groupIds.add(group.id);
+      const takes = group.takes.map(take => copyTake(take, group.lengthTicks, assets, takeIds));
+      requireValue(group.activeTakeId === null || takes.some(take => take.id === group.activeTakeId),
+        '이 구간 안에서 채택할 테이크를 선택하세요.');
+      return {...group, takes};
+    }).sort((a,b) => a.startTick - b.startTick);
+    let endTick = 0;
+    for (const group of checked) {
+      requireValue(group.startTick >= endTick, '같은 트랙의 테이크 구간은 겹칠 수 없습니다.');
+      endTick = group.startTick + group.lengthTicks;
+    }
+    return checked;
   }
 
   function automationTargets(patch) {
@@ -278,7 +329,8 @@
   function compile(song) {
     const version = song?.schemaVersion;
     const daw2 = version === DAW2_VERSION;
-    const hasMix = version === VERSION;
+    const hasTakes = version === VERSION;
+    const hasMix = hasTakes || version === DAW5_VERSION;
     requireValue(fields(song, ['kind','schemaVersion','name','bars','tempos','meters','tracks','assets', ...(hasMix ? ['mix'] : [])]) &&
       song.kind === 'formant-song' && (hasMix || daw2 || version === DAW3_VERSION) && name(song.name) && integer(song.bars, 1, MAX_BARS) &&
       list(song.tracks, 0, MAX_TRACKS) && list(song.assets, 0, 32), 'FORMANT 곡 파일의 버전, 이름, 마디 또는 트랙을 확인하세요.');
@@ -294,11 +346,12 @@
       encodedAudioBytes += asset.data.length;
       assets.set(asset.id, {...asset});
     }
-    const trackIds = new Set(), clipIds = new Set(), tracks = [];
+    const trackIds = new Set(), clipIds = new Set(), groupIds = new Set(), takeIds = new Set(), tracks = [];
     const savedTracks = song.tracks.map(track => {
       const rack = track?.type === 'rack';
       const optional = hasMix ? ['mix'] : [];
       if (rack && !daw2) optional.push('automation');
+      if (rack && hasTakes) optional.push('takeGroups');
       requireValue(fields(track, ['id','name','type','clips', ...(rack ? ['patch'] : [])], optional) &&
         (rack || track.type === 'audio') && id(track.id) && name(track.name) && list(track.clips, 0, MAX_CLIPS) &&
         !trackIds.has(track.id), '트랙 유형, ID, 이름 또는 클립 수를 확인하세요.');
@@ -308,8 +361,6 @@
       const saved = {id:track.id, name:track.name, type:track.type, clips, mix:trackMix};
       const playback = {...saved};
       if (rack) {
-        const notes = clips.reduce((sum, clip) => sum + clip.notes.length, 0);
-        requireValue(notes <= MAX_NOTES, '랙 트랙마다 최대 2,048개 노트를 배치할 수 있습니다.');
         checkNoteCapacity(clips);
         const compiled = root.FormantCore.compilePatch(track.patch);
         requireValue(compiled.valid, track.name + ' 랙의 패치를 확인하세요. ' + compiled.errors[0]);
@@ -317,6 +368,10 @@
         if (Object.hasOwn(track, 'automation')) {
           saved.automation = copyAutomation(track.automation, compiled.patch, lengthTicks);
           playback.automation = saved.automation;
+        }
+        if (Object.hasOwn(track, 'takeGroups')) {
+          saved.takeGroups = copyTakeGroups(track.takeGroups, lengthTicks, assets, groupIds, takeIds);
+          playback.takeGroups = saved.takeGroups;
         }
         playback.patchPlan = compiled.plan;
         if (compiled.plan.performance?.trigger) {
@@ -343,6 +398,65 @@
     };
   }
 
+  function takeTrack(song, trackId) {
+    const track = song.tracks.find(item => item.id === trackId);
+    requireValue(track?.type === 'rack', '테이크를 저장할 랙 트랙을 선택하세요.');
+    return track;
+  }
+
+  function checkTakeRange(song, trackId, {startTick,lengthTicks}) {
+    const track = takeTrack(song, trackId);
+    const songLength = measureBars(song.bars, song.meters).at(-1);
+    requireValue(validTakeRange(startTick, lengthTicks, songLength), '곡 범위 안의 테이크 구간을 선택하세요.');
+    const groups = track.takeGroups ?? [];
+    const existing = groups.find(group => group.startTick === startTick && group.lengthTicks === lengthTicks);
+    if (existing) {
+      requireValue(existing.takes.length < MAX_TAKES, '한 구간의 테이크는 최대 32개입니다.');
+      return existing;
+    }
+    requireValue(groups.length < MAX_TAKE_GROUPS, '랙 트랙의 테이크 구간은 최대 32개입니다.');
+    const endTick = startTick + lengthTicks;
+    requireValue(!groups.some(group => startTick < group.startTick + group.lengthTicks && group.startTick < endTick),
+      '테이크 구간이 겹칩니다. 기존과 같은 시작과 끝을 선택하세요.');
+    return undefined;
+  }
+
+  function addTake(song, trackId, {groupId,startTick,lengthTicks,take}) {
+    const existing = checkTakeRange(song, trackId, {startTick,lengthTicks});
+    const groups = song.tracks.flatMap(track => track.takeGroups ?? []);
+    const takeIds = new Set(groups.flatMap(group => group.takes.map(item => item.id)));
+    const assets = new Map(song.assets.map(asset => [asset.id,asset]));
+    const saved = copyTake(take, lengthTicks, assets, takeIds);
+    if (existing) {
+      existing.takes.push(saved);
+      return existing;
+    }
+    requireValue(id(groupId) && !groups.some(group => group.id === groupId), '테이크 구간의 ID를 확인하세요.');
+    const track = takeTrack(song, trackId);
+    const group = {id:groupId,startTick,lengthTicks,activeTakeId:null,takes:[saved]};
+    track.takeGroups = [...(track.takeGroups ?? []), group].sort((a,b) => a.startTick - b.startTick);
+    return group;
+  }
+
+  function selectTake(song, trackId, groupId, takeId) {
+    const group = takeTrack(song, trackId).takeGroups?.find(item => item.id === groupId);
+    requireValue(group && (takeId === null || group.takes.some(take => take.id === takeId)),
+      '이 구간 안에서 채택할 테이크를 선택하세요.');
+    group.activeTakeId = takeId;
+    return group;
+  }
+
+  function referencedAssetIds(song) {
+    const ids = new Set();
+    for (const track of song.tracks) {
+      for (const clip of track.clips) if (clip.assetId) ids.add(clip.assetId);
+      for (const group of track.takeGroups ?? []) {
+        for (const take of group.takes) if (take.type === 'audio') ids.add(take.assetId);
+      }
+    }
+    return ids;
+  }
+
   function gainAt(envelope, tick) {
     if (!envelope) return 1;
     const after = envelope.findIndex(point => point.tick >= tick);
@@ -365,6 +479,40 @@
     const index = track?.clips.findIndex(item => item.id === clipId) ?? -1;
     requireValue(index >= 0, '편집할 클립을 찾을 수 없습니다.');
     return {track, index, clip:track.clips[index]};
+  }
+
+  function checkClipPlacement(song, sourceTrackId, clipId, {trackId, startTick, copy = false}) {
+    const {track, index, clip} = findClip(song, sourceTrackId, clipId);
+    const target = song.tracks.find(item => item.id === trackId);
+    requireValue(target && target.type === track.type, '같은 유형의 트랙에 클립을 배치하세요.');
+    const endTick = measureBars(song.bars, song.meters).at(-1);
+    requireValue(integer(startTick, 0, endTick - clip.lengthTicks), '클립 전체를 곡의 범위 안에 배치하세요.');
+    const replacesSource = target === track && !copy;
+    requireValue(replacesSource || target.clips.length < MAX_CLIPS, '트랙의 클립 수 한도를 초과합니다.');
+    if (track.type === 'rack') {
+      const existing = replacesSource ? target.clips.filter((_, i) => i !== index) : target.clips;
+      checkNoteCapacity([...existing, {...clip, startTick}]);
+    }
+    return {track,index,clip,target};
+  }
+
+  function placeClip(draft, sourceTrackId, clipId, {trackId, startTick, copyId}) {
+    const copy = copyId !== undefined;
+    const {track,index,clip,target} = checkClipPlacement(draft, sourceTrackId, clipId, {trackId,startTick,copy});
+    if (copy) {
+      requireValue(id(copyId) && !draft.tracks.some(item => item.clips.some(existing => existing.id === copyId)),
+        '새 클립 ID가 올바르지 않습니다.');
+      const placed = {...root.FormantCore.clone(clip), id:copyId, startTick};
+      target.clips.push(placed);
+      return placed;
+    }
+    const placed = {...clip, startTick};
+    if (track === target) track.clips[index] = placed;
+    else {
+      track.clips.splice(index, 1);
+      target.clips.push(placed);
+    }
+    return placed;
   }
 
   function quantizeNotes(draft, trackId, clipId, indices) {
@@ -532,6 +680,8 @@
   root.FormantSong = Object.freeze({
     VERSION, PPQ, MAX_BARS, MAX_TRACKS, MAX_PROJECT_BYTES, MAX_AUDIO_BYTES,
     create, createRack, createSongMix, createTrackMix, compile, assetFromFile, assetBytes, verifyAsset, readProject,
+    addTake, checkTakeRange, selectTake, referencedAssetIds,
+    checkClipPlacement, placeClip,
     automationTargets, gainAt, quantizeNotes, trimAudioClip, splitClip, repeatClip, resizeClip, setClipFades,
   });
 })(typeof window === 'undefined' ? globalThis : window);
