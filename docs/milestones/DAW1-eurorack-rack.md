@@ -8,6 +8,8 @@ VCO의 음높이, VCF의 컷오프, VCA의 증폭과 ADSR의 타격·감쇠·유
 
 localhost의 Studio에서 Constant와 Sine VCO, Audio Out을 추가한다. Constant의 단위를 **V**로 바꾸고 출력을 VCO의 **PITCH**에, VCO 출력을 Audio Out의 **IN**에 드래그한다. 재생 중 Constant 값을 0에서 1로 바꾸면 C4에서 C5로 올라간다. 두 번째 VCO의 출력을 첫 VCO의 **LINEAR FM**에 연결하면 변조가 들린다. 연결된 입력 잭을 빈 입력으로 드래그하면 케이블을 옮길 수 있고, 실행 취소 한 번으로 기존 배선을 복원한다.
 
+노브는 현재 위치에서 위나 오른쪽으로 드래그하면 값이 올라간다. 채널 페이더는 위아래로, 인스펙터 슬라이더는 좌우로 조절한다. 두 번 클릭하면 공장 프리셋에 포함된 컨트롤은 프리셋 값으로, 새 모듈은 카탈로그 기본값으로 돌아간다.
+
 ## 이 단계의 전압 규격
 
 Constant의 `unit`과 Map의 `outputUnit`에서 `volts`를 선택한다. 정규화 CV와 PCM의 1.0은 전압 경로에서 5 V에 해당한다. 게이트와 클록의 하이 레벨은 +5 V다. 다음 값은 FORMANT의 가상 랙 기준이다. [Doepfer A-100 전압과 입력](https://doepfer.de/a100_man/a100t_e.htm) · [VCV Rack 전압 규칙](https://vcvrack.com/manual/VoltageStandards)

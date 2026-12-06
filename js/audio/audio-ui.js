@@ -59,6 +59,11 @@
       engine.setMonitorLevel(decibels);
     }
 
+    function defaultMonitorLevel() {
+      const preset = getPreset();
+      return preset?.monitorGainDb ?? (preset ? 18 : 0);
+    }
+
     function updateMeter() {
       const {peak} = engine.measureOutput();
       levelReading.textContent = peak > .0001 ? Math.round(20 * Math.log10(peak)) + ' dBFS' : '신호 대기';
@@ -144,8 +149,7 @@
       plan = compiled.plan ?? null;
       blocked = plan ? [...new Set(root.FormantAudio.unsupported(plan).map(node => node.moduleId))] : [];
       missing = plan ? root.FormantAudio.missingAssets(plan) : [];
-      const preset = getPreset();
-      setMonitorLevel(monitorEdits.get(plan?.patchId) ?? preset?.monitorGainDb ?? (preset ? 18 : 0));
+      setMonitorLevel(monitorEdits.get(plan?.patchId) ?? defaultMonitorLevel());
       if (wantsPlayback && (!plan || blocked.length || missing.length)) void halt(true);
       else if (wantsPlayback && engine.status().state === 'playing') {
         const request = ++operation;
@@ -183,6 +187,10 @@
       const value = Number(monitor.value);
       if (plan) monitorEdits.set(plan.patchId, value);
       setMonitorLevel(value);
+    });
+    monitor.addEventListener('dblclick', () => {
+      if (plan) monitorEdits.delete(plan.patchId);
+      setMonitorLevel(defaultMonitorLevel());
     });
     stop.addEventListener('click', () => { void halt(); });
     miniStop.addEventListener('click', () => { void halt(); });

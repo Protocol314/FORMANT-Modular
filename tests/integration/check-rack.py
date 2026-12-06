@@ -263,6 +263,39 @@ def check_offline_panels(browser):
     dial.press('Home')
     dial.press('ArrowRight')
     assert 20 < parameters('vco')['frequency'] < 21
+    default_frequency = fixture['nodes'][0]['params']['frequency']
+    dial.dblclick()
+    assert parameters('vco')['frequency'] == default_frequency
+    dial.click(position={'x':3,'y':4})
+    drag_control(page, dial, 2, 0)
+    assert parameters('vco')['frequency'] == default_frequency
+    for _ in range(2):
+        start = float(dial.input_value())
+        drag_control(page, dial, 0, -12)
+        moved = parameters('vco')['frequency']
+        assert moved > default_frequency
+        assert .048 < float(dial.input_value()) - start < .052, moved
+        dial.dblclick(position={'x':4,'y':5})
+        assert parameters('vco')['frequency'] == default_frequency
+        page.locator('#undo').click()
+        assert parameters('vco')['frequency'] == moved
+        page.locator('#redo').click()
+        assert parameters('vco')['frequency'] == default_frequency
+        page.locator('#zoom-out').click()
+    page.locator('[data-drag-node=vco]').click()
+    inspector = page.locator('#inspector input[type=range][data-param=frequency]')
+    inspector.press('End')
+    assert parameters('vco')['frequency'] > default_frequency
+    inspector.dblclick()
+    expect(page.locator('#param-vco-frequency')).to_have_value(str(default_frequency))
+    assert parameters('vco')['frequency'] == default_frequency
+    fader = page.locator('[data-node=mix] [data-param=level1]')
+    default_level = fixture['nodes'][2]['params']['level1']
+    drag_control(page, fader, 0, -12)
+    span = float(fader.get_attribute('max')) - float(fader.get_attribute('min'))
+    assert .08 < (parameters('mix')['level1'] - default_level) / span < .09
+    fader.dblclick()
+    assert parameters('mix')['level1'] == default_level
     page.locator('[data-node=master] [data-param=muted]').check()
     assert parameters('master')['muted'] is True
     page.locator('[data-node=cv] [data-param=unit]').select_option('volts')
@@ -275,7 +308,41 @@ def check_offline_panels(browser):
     assert parameters('cv')['value'] == fixture['nodes'][4]['params']['value']
     assert not errors, errors
     page.close()
-    print('PASS offline Eurorack panels, keyboard tuning, mute, voltage label, numeric edit and undo', flush=True)
+    print('PASS offline knob and fader drags, reset, single-step undo/redo, inspector sync and keyboard tuning', flush=True)
+
+
+def drag_control(page, control, dx, dy):
+    control.scroll_into_view_if_needed()
+    box = control.bounding_box()
+    x, y = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + dx, y + dy, steps=3)
+    page.mouse.up()
+
+
+def check_preset_defaults(page, url):
+    page.goto(url)
+    preset = page.evaluate("""() => {
+      const preset = FORMANT_PRESETS.find(item => item.id === 'quiet-architecture');
+      FormantUI.loadPreset(preset.id);
+      const {id,params} = preset.patch.nodes.find(node => node.moduleId === 'osc-triangle');
+      return {id, frequency:params.frequency, macro:preset.patch.macros[0], monitor:preset.monitorGainDb};
+    }""")
+    dial = page.locator(f'[data-node="{preset["id"]}"] input[data-param=frequency]')
+    dial.press('Home')
+    dial.dblclick()
+    current = page.evaluate('id => FormantUI.getPatch().nodes.find(node => node.id === id).params.frequency', preset['id'])
+    assert current == preset['frequency']
+    macro = page.locator(f'[data-macro="{preset["macro"]["id"]}"]')
+    macro.press('End')
+    macro.dblclick()
+    expect(macro).to_have_value(str(preset['macro']['value']))
+    monitor = page.locator('#audio-monitor-gain')
+    monitor.press('End')
+    monitor.dblclick()
+    expect(monitor).to_have_value(str(preset['monitor']))
+    print('PASS factory preset knob, macro and monitor restore the original preset values', flush=True)
 
 
 def jack_position(button):
@@ -384,6 +451,7 @@ def main():
                 check_offline_panels(browser)
                 check_layouts(browser, url)
                 page = browser.new_page(viewport={'width':1440, 'height':900}, reduced_motion='reduce')
+                check_preset_defaults(page, url)
                 check_editing(page, url)
                 check_piano_ports(page)
                 check_drag_repatch(page, url)

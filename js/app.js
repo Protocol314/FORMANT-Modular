@@ -557,9 +557,12 @@
     target.innerHTML='<span class="eyebrow">'+esc(m.code)+' · '+esc(categories[m.category])+'</span><h2>'+esc(m.name)+'</h2><p class="inspector-subtitle">'+esc(m.nameKo)+'</p><p class="inspector-description">'+esc(usesPianoScore(n)?pianoPortHelp:(m.beginner||m.description))+'</p>'+editableParameters(n,m).map(p=>{const id='param-'+n.id+'-'+p.id;let field='';if(p.type==='number')field='<input id="'+esc(id)+'" type="number" min="'+p.min+'" max="'+p.max+'" step="'+p.step+'" value="'+n.params[p.id]+'" data-inspector-node="'+esc(n.id)+'" data-param="'+esc(p.id)+'"><input type="range" min="'+p.min+'" max="'+p.max+'" step="'+p.step+'" value="'+n.params[p.id]+'" data-node-param="'+esc(n.id)+'" data-param="'+esc(p.id)+'" aria-label="'+esc(p.label)+' 슬라이더">';else if(p.type==='select')field='<select id="'+esc(id)+'" data-inspector-node="'+esc(n.id)+'" data-param="'+esc(p.id)+'">'+(p.options||[]).map(o=>'<option value="'+esc(o.value)+'" '+(o.value===n.params[p.id]?'selected':'')+'>'+esc(o.label)+'</option>').join('')+'</select>';else field='<input id="'+esc(id)+'" type="checkbox" '+(n.params[p.id]?'checked':'')+' data-inspector-node="'+esc(n.id)+'" data-param="'+esc(p.id)+'">';return '<div class="parameter-field"><label for="'+esc(id)+'">'+esc(p.label)+'<span>'+esc(p.unit||'')+'</span></label>'+field+'</div>';}).join('')+'<hr><button class="text-button" data-module-detail="'+esc(m.id)+'">모듈 설명과 포트 보기</button><p class="port-summary">'+(usesPianoScore(n)?0:m.inputs.length)+' INPUTS · '+m.outputs.length+' OUTPUTS<br>모듈 추가 단계: '+esc(m.milestone)+'</p><hr><button class="button danger-button full" id="delete-node">'+icon('trash')+' 모듈 삭제</button>';
     window.FormantAnalyserUI?.mount(target, n);
   }
-  function updateParam(nodeId, paramId, nextValue) {
+  function updateParam(nodeId, paramId, nextValue, syncFocused = false) {
     const result = core.commands.setParameter(state.patch, nodeId, paramId, nextValue);
-    if (!result.valid) return toast(result.error, true);
+    if (!result.valid) {
+      toast(result.error, true);
+      return false;
+    }
     const {value, param} = result;
     const node = state.patch.nodes.find(item => item.id === nodeId);
     const outputs = moduleById.get(node.moduleId).outputs.filter(port => port.unitFromParameter === paramId);
@@ -574,13 +577,14 @@
       (el.dataset.nodeParam || el.dataset.inspectorNode) === nodeId && el.dataset.param === paramId
     ).forEach(el => {
       if (el.hasAttribute('aria-valuetext')) el.setAttribute('aria-valuetext', formatValue(value, param));
-      if (el === document.activeElement) return;
+      if (!syncFocused && el === document.activeElement) return;
       if (el.type === 'checkbox') el.checked = value;
       else el.value = el.hasAttribute('data-panel-log') ? dialFraction(value, param) : value;
     });
     if (paramId === 'length' && node.state?.steps) {
       $$(`[data-node="${CSS.escape(nodeId)}"] .panel-steps span`).forEach((step, index) => { step.hidden = index >= value; });
     }
+    return true;
   }
   function addModule(id) {const m=moduleById.get(id);if(!m)return;if(state.patch.nodes.length>=core.MAX_NODES)return toast('한 패치에 '+core.MAX_NODES+'개 인스턴스까지 배치할 수 있습니다.',true);commitBefore();const nId=uid(id);const count=state.patch.nodes.length;let x=40+(count%5)*244,y=56+Math.floor(count/5)*405;while(state.patch.nodes.some(n=>Math.abs(n.x-x)<210&&Math.abs(n.y-y)<390)){x+=244;if(x>1300){x=40;y+=405;}}const node=core.createNode(id,nId,x,y);state.patch.nodes.push(node);state.selected=node.id;state.selectedEdge=null;$('#detail-dialog').close();setView('studio');save();requestAnimationFrame(()=>{if(state.view!=='studio')return;$('[data-drag-node="'+node.id+'"]')?.focus();$('#rack-viewport').scrollTo({left:Math.max(0,(x-30)*state.zoom),top:Math.max(0,(y-50)*state.zoom)});});toast(m.name+' 모듈을 추가했습니다.');}
   function deleteNode() {
@@ -876,10 +880,80 @@
         const param = moduleById.get(node.moduleId).parameters.find(item => item.id === input.dataset.param);
         value = Number((param.min * (param.max / param.min) ** value).toFixed(6));
       }
-      updateParam(input.dataset.nodeParam, input.dataset.param, value);
+      if (!updateParam(input.dataset.nodeParam, input.dataset.param, value)) {
+        const node = state.patch.nodes.find(item => item.id === input.dataset.nodeParam);
+        const param = node && moduleById.get(node.moduleId).parameters.find(item => item.id === input.dataset.param);
+        if (param) input.value = input.hasAttribute('data-panel-log') ? dialFraction(node.params[param.id], param) : node.params[param.id];
+      }
     }
   });
   document.addEventListener('change',e=>{const el=e.target;if(el.dataset.macro||el.dataset.nodeParam)return endTransaction();if(el.dataset.inspectorNode){beginTransaction();const n=state.patch.nodes.find(n=>n.id===el.dataset.inspectorNode);const p=moduleById.get(n.moduleId).parameters.find(p=>p.id===el.dataset.param);let val=el.type==='checkbox'?el.checked:p.type==='number'?Number(el.value):el.value;if(p.type==='select')val=p.options.find(o=>String(o.value)===String(val))?.value;if(p.type==='number'&&(!Number.isFinite(val)||el.value==='')){el.value=n.params[p.id];state.transaction=null;return toast('유효한 숫자를 입력하세요.',true);}updateParam(n.id,p.id,val);el.value=n.params[p.id];endTransaction();}});
+
+  const studio = $('#view-studio');
+  const studioRange = 'input[type="range"]:is([data-node-param], [data-macro], #audio-monitor-gain)';
+  let rangeDrag;
+  studio.addEventListener('pointerdown', event => {
+    const input = event.target.closest(studioRange);
+    if (!input || input.disabled || rangeDrag || !event.isPrimary || event.button !== 0) return;
+    const vertical = Boolean(input.closest('.channel-fader'));
+    const knob = Boolean(input.closest('.node-knob')) && !vertical;
+    const bounds = input.getBoundingClientRect();
+    rangeDrag = {
+      input, pointerId:event.pointerId, x:event.clientX, y:event.clientY, value:input.valueAsNumber,
+      axis:knob ? null : vertical ? 'y' : 'x',
+      travel:knob ? 240 : Math.max(140, vertical ? bounds.height : bounds.width),
+      moved:false,
+    };
+    input.focus({preventScroll:true});
+    input.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  studio.addEventListener('pointermove', event => {
+    if (!rangeDrag || rangeDrag.pointerId !== event.pointerId) return;
+    const {input, x, y, value, travel} = rangeDrag;
+    const dx = event.clientX - x, dy = y - event.clientY;
+    if (!rangeDrag.moved && Math.max(Math.abs(dx), Math.abs(dy)) < 3) return;
+    rangeDrag.axis ??= Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+    const delta = rangeDrag.axis === 'x' ? dx : dy;
+    const previous = input.value;
+    input.value = value + delta / travel * (Number(input.max) - Number(input.min));
+    if (input.value === previous) return;
+    rangeDrag.moved = true;
+    input.dispatchEvent(new Event('input', {bubbles:true}));
+  });
+  function finishRangeDrag(event) {
+    if (!rangeDrag || rangeDrag.pointerId !== event.pointerId) return;
+    const {input, moved} = rangeDrag;
+    rangeDrag = null;
+    if (!moved) return;
+    if (input.isConnected) input.dispatchEvent(new Event('change', {bubbles:true}));
+    else if (state.transaction) endTransaction();
+  }
+  studio.addEventListener('pointerup', finishRangeDrag);
+  studio.addEventListener('pointercancel', finishRangeDrag);
+  document.addEventListener('lostpointercapture', finishRangeDrag);
+  studio.addEventListener('dblclick', event => {
+    const input = event.target.closest(studioRange);
+    if (!input || input.disabled || event.button !== 0) return;
+    const {macro, nodeParam, param:paramId} = input.dataset;
+    const presetPatch = currentPreset()?.patch;
+    if (macro) {
+      const initial = presetPatch?.macros.find(item => item.id === macro);
+      if (!initial) return;
+      input.value = initial.value;
+      input.dispatchEvent(new Event('input', {bubbles:true}));
+      input.dispatchEvent(new Event('change', {bubbles:true}));
+    } else if (nodeParam) {
+      const node = state.patch.nodes.find(item => item.id === nodeParam);
+      const param = node && moduleById.get(node.moduleId).parameters.find(item => item.id === paramId);
+      if (!param) return;
+      const initial = presetPatch?.nodes.find(item => item.id === node.id && item.moduleId === node.moduleId);
+      beginTransaction();
+      updateParam(node.id, paramId, initial?.params[paramId] ?? param.default, true);
+      endTransaction();
+    }
+  });
+
   const rackCoordinate = value => Math.min(100000, Math.max(0, value));
   function moveNode(node, x, y) {
     if (node.x === x && node.y === y) return;

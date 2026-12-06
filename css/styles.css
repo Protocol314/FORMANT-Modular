@@ -180,8 +180,10 @@ body:has(#now-playing:not([hidden])) .toast { bottom: 128px; }
   height: 100%;
   margin: 0;
   opacity: 0;
-  cursor: ew-resize;
+  cursor: ns-resize;
+  touch-action: none;
 }
+#view-studio .parameter-field input[type="range"], #view-studio [data-macro], #audio-monitor-gain { touch-action: pan-y; }
 .panel-slider:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 5px; }
 .rack-node .channel-fader .panel-slider { width: 22px; height: 70px; }
 .rack-node .channel-fader input { writing-mode: vertical-lr; direction: rtl; opacity: 1; cursor: ns-resize; }
