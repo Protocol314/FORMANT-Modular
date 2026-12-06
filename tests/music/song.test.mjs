@@ -89,8 +89,8 @@ test('rack note capacity counts overlaps across clips and releases before touchi
   assert.doesNotThrow(() => songs.compile(song));
 });
 
-function wav() {
-  const bytes = Buffer.alloc(44 + 96);
+function wav(frames = 48) {
+  const bytes = Buffer.alloc(44 + 2 * frames);
   bytes.write('RIFF', 0);
   bytes.writeUInt32LE(bytes.length - 8, 4);
   bytes.write('WAVEfmt ', 8);
@@ -102,7 +102,7 @@ function wav() {
   bytes.writeUInt16LE(2, 32);
   bytes.writeUInt16LE(16, 34);
   bytes.write('data', 36);
-  bytes.writeUInt32LE(96, 40);
+  bytes.writeUInt32LE(2 * frames, 40);
   return bytes;
 }
 
@@ -128,6 +128,100 @@ test('the project carries and validates actual embedded audio bytes on reopen', 
   const offset = snapshot(source);
   offset.tracks[2].clips[0].offsetSeconds = 5;
   assert.throws(() => songs.compile(offset), /오프셋/);
+});
+
+test('legacy song files migrate losslessly and preserve their embedded patch version', async () => {
+  const source = score();
+  source.schemaVersion = '1.0.0';
+  const original = snapshot(source);
+  const file = new File([JSON.stringify(source)], 'legacy.song.json');
+  const migrated = await songs.readProject(file);
+  assert.deepEqual(snapshot(migrated), {...original, schemaVersion:'1.1.0'});
+  assert.equal(migrated.tracks[0].patch.schemaVersion, '1.0.0');
+  assert.deepEqual(snapshot(source), original);
+  source.tracks[0].automation = [];
+  assert.throws(() => songs.compile(source), /트랙/);
+});
+
+test('rack automation retains step points across migration round trips and enforces its target', () => {
+  const source = score(), track = source.tracks[0];
+  assert.equal(songs.automationTargets(track.patch).some(target => target.nodeId === 'osc' && target.paramId === 'frequency'), false);
+  assert.equal(songs.automationTargets(track.patch).some(target => target.nodeId === 'osc' && target.paramId === 'volume'), true);
+  track.automation = [{nodeId:'osc', paramId:'volume', points:[{tick:0,value:-24},{tick:30720,value:-12}]}];
+  const plan = songs.compile(source);
+  assert.deepEqual(snapshot(plan.tracks[0].automation), track.automation);
+  assert.deepEqual(snapshot(songs.compile(snapshot(plan.song)).song), snapshot(source));
+  for (const mutate of [
+    edit => { edit[0].paramId = 'frequency'; },
+    edit => { edit[0].nodeId = 'missing'; },
+    edit => { edit[0].points[0].value = 100; },
+    edit => { edit[0].points[1].tick = 0; },
+    edit => { edit[0].points[1].tick = 53760; },
+    edit => { edit.push(snapshot(edit[0])); },
+  ]) {
+    const invalid = snapshot(source);
+    mutate(invalid.tracks[0].automation);
+    assert.throws(() => songs.compile(invalid), /오토메이션/);
+  }
+});
+
+test('splitting notes preserves held lengths and repeating makes independent adjacent clips', () => {
+  const source = score(), track = source.tracks[0], clip = track.clips[0];
+  const recording = [
+    {tick:120, durationTicks:700, pitch:57, velocity:.8},
+    {tick:520, durationTicks:120, pitch:60, velocity:.6},
+  ];
+  clip.notes = recording;
+  const migrated = songs.splitClip(source, track.id, clip.id, clip.startTick + 480, 'split');
+  assert.deepEqual(snapshot(track.clips[0].notes), [{...recording[0],durationTicks:360}]);
+  assert.deepEqual(snapshot(migrated.notes), [
+    {...recording[0],tick:0,durationTicks:340}, {...recording[1],tick:40},
+  ]);
+  let sequence = 0;
+  const repeated = songs.repeatClip(source, track.id, migrated.id, 2, () => 'repeat-' + ++sequence);
+  assert.deepEqual(snapshot(repeated.map(item => item.startTick)), [32160, 33120]);
+  assert.deepEqual(snapshot(repeated[0].notes), snapshot(migrated.notes));
+  assert.notEqual(repeated[0].notes[0], migrated.notes[0]);
+  assert.doesNotThrow(() => songs.compile(source));
+  const original = snapshot(source);
+  assert.throws(() => songs.repeatClip(source, track.id, migrated.id, 2, () => repeated[0].id), /ID/);
+  assert.deepEqual(snapshot(source), original);
+});
+
+test('audio split preserves source offset and fades between tempo changes', async () => {
+  const source = score();
+  const asset = await songs.assetFromFile(new File([wav(144000)], 'Three seconds.wav'));
+  const audio = {id:'audio',name:'오디오',type:'audio',clips:[
+    {id:'audio-clip',name:'클립',startTick:30240,lengthTicks:1920,assetId:asset.id,offsetSeconds:.125},
+  ]};
+  source.assets.push(asset);
+  source.tracks.push(audio);
+  const original = songs.setClipFades(source, audio.id, audio.clips[0].id, 1440, 240);
+  assert.deepEqual(snapshot(original.gainEnvelope), [
+    {tick:0,gain:0},{tick:1440,gain:1},{tick:1680,gain:1},{tick:1920,gain:0},
+  ]);
+  const split = songs.splitClip(source, audio.id, original.id, 30960, 'clip-right');
+  assert.equal(split.offsetSeconds, .9375);
+  assert.equal(audio.clips[0].gainEnvelope.at(-1).gain, .5);
+  assert.equal(split.gainEnvelope[0].gain, .5);
+  for (const tick of [0, 117, 480, 719, 720, 850, 1440, 1919, 1920]) {
+    const [clip, offset] = tick < 720 ? [audio.clips[0], 0] : [split, 720];
+    assert.ok(Math.abs(songs.gainAt(original.gainEnvelope, tick) - songs.gainAt(clip.gainEnvelope, tick - offset)) < 1e-12);
+  }
+  songs.resizeClip(source, audio.id, split.id, 600);
+  assert.equal(split.gainEnvelope.at(-1).tick, 600);
+  assert.equal(split.gainEnvelope.at(-1).gain, 0);
+  const saved = songs.compile(source).song;
+  assert.deepEqual(snapshot(await songs.readProject(new File([JSON.stringify(saved)], 'audio.song.json'))), snapshot(saved));
+  assert.throws(() => songs.setClipFades(source, audio.id, split.id, 400, 201), /페이드/);
+  const invalid = snapshot(saved);
+  invalid.tracks[2].clips[1].gainEnvelope.at(-1).gain = -1;
+  assert.throws(() => songs.compile(invalid), /게인/);
+  const padded = audio.clips[1];
+  songs.resizeClip(source, audio.id, padded.id, 4000);
+  const before = snapshot(source);
+  assert.throws(() => songs.splitClip(source, audio.id, padded.id, padded.startTick + 3500, 'late'), /원본/);
+  assert.deepEqual(snapshot(source), before);
 });
 
 test('metadata plus encoded audio fits the reopen limit in UTF-8 bytes', () => {

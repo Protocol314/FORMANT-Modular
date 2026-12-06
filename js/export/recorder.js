@@ -133,11 +133,13 @@
 
     async function beginPcm(op) {
       const sampleRate = native.sampleRate;
-      op.maxFrames = Math.floor(pcmSeconds * sampleRate);
-      root.FormantWav.estimate(op.maxFrames, sampleRate, op.format);
       await preparePcm(native);
       if (take !== op) throw abortError();
       if (native.state !== 'running') throw new Error('오디오가 중단되어 녹음을 시작할 수 없습니다.');
+      op.startFrame = Math.max(op.notBeforeFrame, Math.ceil((native.currentTime + captureLead) * sampleRate));
+      op.maxFrames = Math.min(Math.floor(pcmSeconds * sampleRate), op.frameLimit, op.endFrame - op.startFrame);
+      if (op.maxFrames < 1) throw new Error('곡에 녹음할 오디오 시간이 남아 있지 않습니다.');
+      root.FormantWav.estimate(op.maxFrames, sampleRate, op.format);
       const options = {numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[1], channelCount:2,
         channelCountMode:'explicit', channelInterpretation:'speakers',
         processorOptions:{maxFrames:op.maxFrames, chunkFrames}};
@@ -158,8 +160,8 @@
       node.onprocessorerror = () => settle(op, new Error('PCM 녹음 Worklet에 오류가 발생했습니다.'));
       bus.connect(node);
       node.connect(native.destination);
-      op.startFrame = Math.ceil((native.currentTime + captureLead) * sampleRate);
       op.capture.setValueAtTime(1, op.startFrame / sampleRate);
+      if (Number.isFinite(op.endFrame)) op.capture.setValueAtTime(0, op.endFrame / sampleRate);
     }
 
     function completeQuick(op) {
@@ -222,12 +224,16 @@
       }
     }
 
-    async function start({mode = 'quick', format = 'pcm24', mimeType} = {}) {
+    async function start({mode = 'quick', format = 'pcm24', mimeType, frameLimit = Infinity, notBeforeFrame = 0, endFrame = Infinity} = {}) {
       if (disposed || take) throw new Error('이미 진행 중인 녹음이 있습니다.');
       if (native.state !== 'running') throw new Error('패치 재생을 시작한 뒤 녹음하세요.');
       if (mode !== 'quick' && mode !== 'pcm') throw new RangeError('지원하지 않는 녹음 방식입니다.');
+      if (!Number.isSafeInteger(notBeforeFrame) || notBeforeFrame < 0 ||
+          [frameLimit,endFrame].some(value => value !== Infinity && (!Number.isSafeInteger(value) || value < 1))) {
+        throw new RangeError('녹음 프레임 한도가 올바르지 않습니다.');
+      }
       const op = {mode, format, phase:'preparing', chunks:[], progress:0, bytes:0, received:0,
-        controller:new AbortController()};
+        frameLimit,notBeforeFrame,endFrame,controller:new AbortController()};
       op.done = new Promise((resolve, reject) => { op.resolve = resolve; op.reject = reject; });
       op.done.catch(() => {});
       take = op;

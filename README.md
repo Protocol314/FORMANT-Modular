@@ -16,7 +16,7 @@ Eurorack 방식의 랙을 트랙에 배치하고 노트와 오디오를 편곡�
 python -m http.server 8000 --bind 127.0.0.1
 ```
 
-Studio에서는 패치를 연주하고 WAV로 저장할 수 있습니다. **편곡**에서는 트랙별 랙, 피아노롤, 노트·오디오 클립을 곡 파일로 저장합니다. [편곡 사용 안내](docs/milestones/DAW2-arrangement.md) · [랙 샘플과 저장](docs/07-recording-assets.md)
+Studio에서는 패치를 연주하고 WAV로 저장할 수 있습니다. **편곡**에서는 트랙별 랙을 연주·녹음하고 피아노롤, 클립 편집, 오토메이션을 곡 파일로 저장합니다. [녹음과 편곡](docs/milestones/DAW3-recording-editing.md) · [랙 샘플과 저장](docs/07-recording-assets.md)
 
 ## 개발과 검증
 

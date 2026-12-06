@@ -44,6 +44,7 @@
 | M7 | [72종 제품 수락·릴리스](milestones/M7-release.md) |
 | DAW1 | [Eurorack 랙과 가상 전압](milestones/DAW1-eurorack-rack.md) |
 | DAW2 | [트랙과 편곡](milestones/DAW2-arrangement.md) |
+| DAW3 | [녹음과 편곡](milestones/DAW3-recording-editing.md) |
 
 각 문서는 목표, 선행 조건, 작업, 변경 대상, 계약, 수락 시험, 종료 조건, 에이전트 프롬프트를 포함한다. 미구현 단계를 미리 완료 처리하지 않는다.
 

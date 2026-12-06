@@ -145,8 +145,12 @@
     $('#patch-name').focus({preventScroll:true});
   }
   function closeTrackRack() {
-    if (JSON.stringify(state.patch) !== trackEdit.initial && trackEdit.commit(clone(state.patch)) === false) {
-      toast('트랙 랙을 적용할 수 없습니다. 패치를 저장하거나 변경을 확인하세요.', true);
+    try {
+      if (JSON.stringify(state.patch) !== trackEdit.initial && trackEdit.commit(clone(state.patch)) === false) {
+        throw new Error('트랙 랙을 적용할 수 없습니다. 패치를 저장하거나 변경을 확인하세요.');
+      }
+    } catch (error) {
+      toast(error.message, true);
       return false;
     }
     void playback?.stop();
