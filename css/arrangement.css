@@ -159,6 +159,8 @@
 .song-status { padding: 7px 13px; font-size: 13px; color: #b3beb1; }
 .song-status:empty { display: none; }
 .song-status.error { color: #ffc9bd; background: #362420; }
+.song-header .song-recovery-status { flex-basis: 100%; padding: 0; }
+.song-header .song-recovery-status.error { border-radius: 4px; padding: 5px 8px; }
 .song-detail:has(.song-piano:not([hidden])) {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(294px, .4fr);
   grid-template-areas: "piano editors"; align-items: start; gap: 14px;

@@ -60,7 +60,7 @@ const audioScripts = [
   'js/audio/analyser-ui.js',
   'js/audio/audio-ui.js',
 ];
-const arrangementScripts = ['js/music/song.js','js/music/song-audio.js','js/music/arrangement-ui.js'];
+const arrangementScripts = ['js/music/song.js','js/music/song-recovery.js','js/music/song-audio.js','js/music/arrangement-ui.js'];
 let passed = 0;
 const failures = [];
 function test(name, fn) {

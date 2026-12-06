@@ -30,8 +30,15 @@
     root.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  function sameSong(a, b) {
+    if (a.assets.length !== b.assets.length || a.assets.some((asset, i) => asset.data !== b.assets[i].data)) return false;
+    const metadata = song => JSON.stringify({...song, assets:song.assets.map(({data, ...asset}) => asset)});
+    return metadata(a) === metadata(b);
+  }
+
   function mount(host, {onOpenRack, getRackPatch, onPlay} = {}) {
     const model = root.FormantSong;
+    const recovery = root.FormantSongRecovery?.create();
     const PPQ = model.PPQ, gridTicks = PPQ / 4;
     const supportsAudio = root.location.protocol !== 'file:' && Boolean(root.AudioContext || root.webkitAudioContext);
     // Static markup contains no filename, project name or other imported content.
@@ -40,11 +47,14 @@
         <header class="song-header">
           <div><h1>편곡</h1><label class="song-name-label">곡 이름 <input id="song-name" type="text" maxlength="120" autocomplete="off"></label></div>
           <div class="song-controls">
+            <button type="button" class="button secondary compact" id="song-undo">실행 취소</button>
+            <button type="button" class="button secondary compact" id="song-redo">다시 실행</button>
             <button type="button" class="button secondary compact" id="song-new">새 곡</button>
             <button type="button" class="button secondary compact" id="song-open">곡 불러오기</button>
             <button type="button" class="button primary compact" id="song-save">곡 저장</button>
             <input type="file" id="song-open-file" accept=".json,application/json" hidden>
           </div>
+          <p class="song-status song-recovery-status" id="song-recovery-status" role="status"></p>
         </header>
         <div class="song-transport" role="group" aria-label="곡 트랜스포트">
           <div class="song-controls">
@@ -231,6 +241,9 @@
     const setValue = (selector, value) => { $(selector).value = value; };
     const number = selector => $(selector).valueAsNumber;
     let compiled = model.compile(model.create()), dirty = false;
+    let done = [], undone = [], recoveryToken = null;
+    let recoveryLoading = true, recoveryWritable = false, savingRecovery = false, pendingRecovery = null;
+    let recoveryReady;
     let selectedTrack = null, selectedClip = null, selectedNote = null, cursorTick = 0;
     let cursor = {pitch:60, tick:0}, pianoClip = null, frame = 0, busy = '';
     let importTrack = null, fileRequest = 0, playRequest = 0, pausedLoop;
@@ -257,6 +270,66 @@
 
     function handleError(error) { report(error.message || String(error), true); }
 
+    function recoveryStatus(state, message = '') {
+      $('#song-recovery-status').dataset.state = state;
+      report(message, state === 'error', '#song-recovery-status');
+    }
+
+    async function saveRecovery() {
+      savingRecovery = true;
+      try {
+        while (pendingRecovery) {
+          const latest = pendingRecovery;
+          pendingRecovery = null;
+          recoveryToken = await recovery.write(latest, recoveryToken);
+        }
+        recoveryStatus('saved', '자동 복구 저장됨');
+      } catch (error) {
+        pendingRecovery = null;
+        if (error.name === 'ConflictError') {
+          recoveryWritable = false;
+          recoveryStatus('error', '다른 탭에서 자동 복구본을 갱신했습니다. 이 탭의 변경은 곡 파일로 저장할 수 있습니다.');
+        } else {
+          recoveryStatus('error', '자동 복구본을 저장할 수 없습니다. 곡 파일로 저장하세요.');
+        }
+      } finally {
+        savingRecovery = false;
+      }
+    }
+
+    function queueRecovery() {
+      if (!recoveryWritable) return;
+      pendingRecovery = {done, current:compiled.song, undone};
+      recoveryStatus('saving', '자동 복구 저장 중…');
+      if (!savingRecovery) void saveRecovery();
+    }
+
+    async function restoreRecovery() {
+      recoveryStatus('loading', '자동 복구본 확인 중…');
+      try {
+        if (!recovery) throw new Error('자동 복구 저장소를 사용할 수 없습니다.');
+        const saved = await recovery.read();
+        recoveryLoading = false;
+        if (saved) {
+          loadSong(saved.current, saved);
+          recoveryToken = saved.token;
+          recoveryStatus('restored', '자동 복구본을 열었습니다.');
+        } else {
+          render();
+          recoveryStatus('idle');
+        }
+        recoveryWritable = true;
+      } catch {
+        recoveryLoading = false;
+        render();
+        recoveryStatus('error', '자동 복구본을 읽을 수 없습니다. 곡 파일을 열거나 저장할 수 있습니다.');
+      }
+    }
+
+    function takePending() {
+      return Boolean(recording) || busy === 'capture' || busy === 'finish-take';
+    }
+
     function replaceSong(next, changed, mixOnly = false) {
       if (['playing','paused','loading'].includes(audio.position().state) && !(mixOnly && audio.applyCompiledMix(next))) {
         cursorTick = audio.position().tick;
@@ -278,19 +351,42 @@
 
     function edit(mutator, mixOnly = false) {
       try {
-        if (recording || busy === 'capture' || busy === 'finish-take') throw new Error('녹음이나 캡처가 끝난 뒤 편곡을 변경하세요.');
+        if (recoveryLoading) return false;
+        if (takePending()) throw new Error('녹음이나 캡처가 끝난 뒤 편곡을 변경하세요.');
         const {song} = compiled;
-        const draft = mixOnly ? {...song, mix:copy(song.mix), tracks:song.tracks.map(track => ({...track,mix:{...track.mix}}))} : copy(song);
+        const draft = mixOnly
+          ? {...song, mix:copy(song.mix), tracks:song.tracks.map(track => ({...track,mix:{...track.mix}}))}
+          : {...copy({...song,assets:[]}), assets:song.assets.map(asset => ({...asset}))};
         mutator(draft);
         const next = model.compile(draft);
         if (mixOnly) report('', false, '#song-mix-status');
+        if (sameSong(song, next.song)) return true;
+        const past = [...done, song];
+        done = root.FormantSongRecovery?.bound({done:past, current:next.song, undone:[]}).done ?? past.slice(-20);
+        undone = [];
         replaceSong(next, true, mixOnly);
+        queueRecovery();
         return true;
       } catch (error) {
         if (mixOnly) report(error.message || String(error), true, '#song-mix-status');
         else handleError(error);
         return false;
       }
+    }
+
+    function moveHistory(redo) {
+      if (recoveryLoading || takePending()) return;
+      const target = (redo ? undone : done).at(-1);
+      if (!target) return;
+      try {
+        const next = model.compile(target);
+        const {song} = compiled;
+        done = redo ? [...done, song] : done.slice(0, -1);
+        undone = redo ? undone.slice(0, -1) : [...undone, song];
+        replaceSong(next, true);
+        queueRecovery();
+        report(redo ? '변경을 다시 적용했습니다.' : '마지막 변경을 취소했습니다.');
+      } catch (error) { handleError(error); }
     }
 
     function normalizeSelection() {
@@ -317,6 +413,9 @@
       const active = state.state === 'playing';
       const tick = positionTick(state);
       const armed = Boolean(recording);
+      const lockHistory = recoveryLoading || takePending();
+      $('#song-undo').disabled = lockHistory || !done.length;
+      $('#song-redo').disabled = lockHistory || !undone.length;
       $('#song-position').textContent = timeLabel(Math.max(0, tick));
       $('#song-timeline').style.setProperty('--song-playhead', 100 * tick / compiled.lengthTicks + '%');
       $('#song-play').disabled = !supportsAudio || armed || active || state.state === 'loading' || Boolean(busy) || !compiled.song.tracks.some(track => track.clips.length);
@@ -705,7 +804,8 @@
     }
 
     function exportSong() {
-      if (recording || busy === 'capture' || busy === 'finish-take') {
+      if (recoveryLoading) return;
+      if (takePending()) {
         return report('녹음이나 캡처가 끝난 뒤 곡을 저장하세요.', true);
       }
       download(JSON.stringify(compiled.song), safeName(compiled.song.name) + '.song.json', 'application/json');
@@ -841,8 +941,11 @@
       }
     }
 
-    function loadSong(song) {
+    function loadSong(song, saved = null) {
+      if (recoveryLoading) return;
       const next = model.compile(song);
+      done = saved?.done ?? [];
+      undone = saved?.undone ?? [];
       report('', false, '#song-mix-status');
       selectedTrack = selectedClip = selectedNote = null;
       cursorTick = 0;
@@ -852,20 +955,24 @@
       setValue('#song-loop-end', next.song.bars);
       setValue('#song-map-bar', 1);
       $('#song-loop-enabled').checked = false;
-      replaceSong(next, false);
-      report('편곡을 불러왔습니다.');
+      replaceSong(next, Boolean(saved && !sameSong(next.song, model.create())));
+      if (!saved) {
+        queueRecovery();
+        report('편곡을 불러왔습니다.');
+      }
     }
 
     function render() {
       const {song} = compiled;
       setValue('#song-name', song.name);
       setValue('#song-bars', song.bars);
+      for (const selector of ['#song-new','#song-open','#song-save','#song-name','#song-bars']) $(selector).disabled = recoveryLoading;
       $('#song-bars').max = model.MAX_BARS ?? 128;
       for (const id of ['#song-map-bar','#song-loop-start','#song-loop-end']) {
         $(id).max = song.bars;
         if (number(id) > song.bars) setValue(id, song.bars);
       }
-      $('#song-add-rack').disabled = $('#song-add-audio').disabled = song.tracks.length >= (model.MAX_TRACKS ?? 8);
+      $('#song-add-rack').disabled = $('#song-add-audio').disabled = recoveryLoading || song.tracks.length >= (model.MAX_TRACKS ?? 8);
       renderTimeline();
       renderClipEditor();
       renderMap();
@@ -1258,6 +1365,7 @@
     async function openProjectFile(file, request, source) {
       const song = await model.readProject(file);
       if (request !== fileRequest || compiled.song !== source) return;
+      if (takePending()) return report('녹음이나 캡처가 끝난 뒤 파일을 여세요.', true);
       loadSong(song);
     }
 
@@ -1266,7 +1374,8 @@
         const input = event.currentTarget, file = input.files[0];
         input.value = '';
         if (!file) return;
-        if (recording || busy === 'capture' || busy === 'finish-take') {
+        if (recoveryLoading) await recoveryReady;
+        if (takePending()) {
           return report('녹음이나 캡처가 끝난 뒤 파일을 여세요.', true);
         }
         if (songFile && dirty && !root.confirm('저장하지 않은 편곡을 닫고 곡을 불러올까요?')) return;
@@ -1282,7 +1391,8 @@
     }
 
     click('#song-new', () => {
-      if (recording || busy === 'capture' || busy === 'finish-take') {
+      if (recoveryLoading) return;
+      if (takePending()) {
         return report('녹음이나 캡처가 끝난 뒤 새 곡을 만드세요.', true);
       }
       if (!dirty || root.confirm('저장하지 않은 편곡을 닫고 새 곡을 만들까요?')) {
@@ -1293,6 +1403,16 @@
     });
     click('#song-open', () => selectFile('#song-open-file'));
     click('#song-save', exportSong);
+    click('#song-undo', () => moveHistory(false));
+    click('#song-redo', () => moveHistory(true));
+    root.addEventListener('keydown', event => {
+      if (host.hidden || event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey ||
+          event.target?.closest?.('input, textarea, select, [contenteditable]')) return;
+      const key = event.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      event.preventDefault();
+      moveHistory(key === 'y' || event.shiftKey);
+    });
     for (const [selector, setMix] of [
       ['#song-mix-master-db', (mix, value) => { mix.masterDb = value; }],
       ['#song-mix-return-enabled', (mix, value) => { mix.returnA.enabled = value; }],
@@ -1432,6 +1552,7 @@
       report('WAV 내보내기는 localhost 또는 HTTPS에서 실행합니다.', false, '#song-export-status');
     }
     render();
+    recoveryReady = restoreRecovery();
 
     return Object.freeze({
       open() { render(); },

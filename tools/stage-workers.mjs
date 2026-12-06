@@ -23,6 +23,7 @@ const browserFiles = [
   'js/export/wav-encoder.js',
   'js/music/timeline.js',
   'js/music/song.js',
+  'js/music/song-recovery.js',
   'js/music/song-audio.js',
   'js/music/arrangement-ui.js',
   'js/audio/audio-engine.js',
