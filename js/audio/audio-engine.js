@@ -12,6 +12,7 @@
   const OUTPUT_IDLE_PULSE_SECONDS = 0.05;
   const OUTPUT_WAKE_SECONDS = 0.15;
   const NOTE_LEAD_SECONDS = 0.02;
+  const limiterLatencyFrames = rate => Math.max(1, Math.ceil(rate * .005));
 
   function assertPlan(plan) {
     if (!plan || plan.schemaVersion !== root.FormantCore.VERSION || !Array.isArray(plan.nodes) || !Array.isArray(plan.connections)) {
@@ -252,14 +253,23 @@
     };
   }
 
-  function createMeter({native, tone}, monitorDecibels) {
+  function stereoWorklet({tone}, name, processorOptions) {
+    return tone.createAudioWorkletNode(name, {
+      numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[2],
+      channelCount:2, channelCountMode:'explicit', processorOptions,
+    });
+  }
+
+  function createLimiter(session) {
+    return stereoWorklet(session, 'formant-monitor-guard', {delayFrames:limiterLatencyFrames(session.native.sampleRate)});
+  }
+
+  function createMeter(session, monitorDecibels) {
+    const {native} = session;
     const bus = stereoGain(native);
     const monitor = stereoGain(native);
     monitor.gain.value = 10 ** (monitorDecibels / 20);
-    const guard = tone.createAudioWorkletNode('formant-monitor-guard', {
-      numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[2],
-      channelCount:2, channelCountMode:'explicit',
-    });
+    const guard = createLimiter(session);
     const splitter = native.createChannelSplitter(2);
     const analysers = [native.createAnalyser(), native.createAnalyser()];
     for (const analyser of analysers) analyser.fftSize = 1024;
@@ -704,6 +714,9 @@
       },
       build: (plan, session, destination, options) => buildGraph(plan, session, destination, {...options, arrangement:true}),
       prepareMonitor: ({native}) => root.FormantMixPreparation.loadDynamics(native),
+      createLimiter,
+      limiterLatencyFrames,
+      delayTrack: (session, delayFrames) => stereoWorklet(session, 'formant-track-compensation', {delayFrames}),
       monitor: session => createMeter(session, 0),
     }),
     unsupported: registry.unsupported,

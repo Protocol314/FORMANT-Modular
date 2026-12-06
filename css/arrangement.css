@@ -180,6 +180,96 @@
 .song-map-points { padding: 0; margin: 0; list-style: none; color: #c3ccbe; font-size: 12px; }
 .song-map-points li { display: flex; justify-content: space-between; align-items: center; padding: 3px 0; border-top: 1px solid #343d31; }
 .song-text-btn { padding: 2px 4px; color: #efab90; font-size: 12px; }
+.song-mix-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(270px, 22%);
+  border-top: 1px solid var(--song-line);
+}
+.song-mix-scroll { min-width: 0; overflow-x: auto; scrollbar-color: #758273 #171c17; }
+.song-mix-scroll:focus-visible { outline-offset: -2px; }
+.song-mix-channels { display: flex; gap: 8px; padding: 10px 12px; }
+.song-mix-buses {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 12px;
+  border-inline-start: 1px solid var(--song-line);
+  background: #181d18;
+}
+.song-mix-strip {
+  --strip-color: #cad8c3;
+  flex: 0 0 180px;
+  min-width: 0;
+  margin: 0;
+  padding: 9px 10px 11px;
+  border: 1px solid #465144;
+  border-radius: 6px;
+  background: #252d25;
+  font-size: 13px;
+}
+.song-mix-strip.rack { --strip-color: var(--song-rack); }
+.song-mix-strip.audio { --strip-color: var(--song-audio); }
+.song-mix-strip.master { --strip-color: #ffc499; }
+.song-mix-strip.return { --strip-color: #d2c2e8; }
+.song-mix-strip legend {
+  max-width: 100%;
+  overflow: hidden;
+  padding-inline: 4px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 650;
+  color: var(--strip-color);
+}
+.song-mix-strip small { display: block; margin-bottom: 6px; color: #bdcab9; }
+.song-mix-strip label { display: grid; align-items: center; gap: 4px; color: #d4ded2; }
+.song-mix-strip label.song-mix-check { display: flex; min-height: 32px; }
+.song-mix-buses label + label { margin-top: 8px; }
+.song-mix-strip :is(input[type=range], input[type=checkbox]) { accent-color: var(--strip-color); }
+.song-mix-strip input[type=range] { width: 100%; margin: 3px 0 5px; }
+.song-mix-strip input[type=number] { padding: 4px 6px; font-variant-numeric: tabular-nums; }
+.song-mix-row { margin-top: 7px; }
+.song-mix-row label { grid-template-columns: minmax(0, 1fr) 63px; }
+.song-mix-toggles { display: flex; flex-wrap: wrap; gap: 4px; }
+.song-mix-toggles .button { min-height: 29px; padding: 3px 5px; font-size: 12px; }
+.song-mix-toggles .button[aria-pressed=true] { color: #172019; background: var(--strip-color); border-color: var(--strip-color); }
+.song-mix-compensation {
+  display: block;
+  margin-top: 10px;
+  padding-top: 7px;
+  border-top: 1px solid #465144;
+  color: #c1cdbf;
+  font-variant-numeric: tabular-nums;
+}
+.song-mix-help { padding: 0 13px 10px; font-size: 13px; color: #bac8b8; }
+.song-export-body { display: grid; gap: 12px; padding: 12px 13px; border-top: 1px solid var(--song-line); }
+.song-export-body > p { color: #bac8b8; font-size: 13px; }
+.song-export-body .song-status { padding: 5px 0; }
+.song-export-body .song-status.error { color: #ffc9bd; padding-inline: 8px; }
+.song-export-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(195px, 100%), 1fr));
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.song-export-options label { display: grid; gap: 4px; color: #d4ded2; font-size: 13px; }
+.song-export-options :is(select,input) { min-width: 0; }
+.song-export-results { display: grid; gap: 4px; padding: 0; margin: 0; list-style: none; }
+.song-export-results:empty { display: none; }
+.song-export-results li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--song-line);
+  border-radius: 5px;
+  background: #232a23;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 .song-piano > .song-status { padding-top: 0; }
 .song-piano-scroll {
   height: 240px;
@@ -235,6 +325,8 @@
 @media (max-width: 720px) {
   .song-workspace { padding-top: 16px; gap: 10px; }
   .song-editors { grid-template-columns: 1fr; gap: 10px; }
+  .song-mix-layout { grid-template-columns: minmax(0, 1fr); }
+  .song-mix-buses { border-inline-start: 0; border-top: 1px solid var(--song-line); }
   .song-transport .song-bars-label { margin-inline-start: 0; }
   .song-timeline { --song-label-width: 112px; }
   .song-note-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }

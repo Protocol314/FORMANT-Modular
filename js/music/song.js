@@ -2,8 +2,9 @@
 (function (root) {
   'use strict';
 
-  const VERSION = '1.1.0';
-  const LEGACY_VERSION = '1.0.0';
+  const VERSION = '1.2.0';
+  const DAW2_VERSION = '1.0.0';
+  const DAW3_VERSION = '1.1.0';
   const PPQ = 480;
   const MAX_BARS = 128;
   const MAX_TRACKS = 8;
@@ -42,11 +43,36 @@
       Object.keys(value).every(key => required.includes(key) || optional.includes(key));
   }
 
+  function createSongMix() {
+    return {masterDb:0, returnA:{enabled:true, gainDb:-12, decaySeconds:1.5}};
+  }
+
+  function createTrackMix() {
+    return {gainDb:0, pan:0, mute:false, solo:false, sendA:0, limiter:false, latencyMs:0};
+  }
+
+  function copySongMix(mix) {
+    requireValue(fields(mix, ['masterDb','returnA']) && number(mix.masterDb, -60, 12),
+      '마스터 믹서 설정과 게인 범위를 확인하세요.');
+    const {returnA} = mix;
+    requireValue(fields(returnA, ['enabled','gainDb','decaySeconds']) && typeof returnA.enabled === 'boolean' &&
+      number(returnA.gainDb, -60, 12) && number(returnA.decaySeconds, .1, 8), '리턴 A 설정과 값 범위를 확인하세요.');
+    return {...mix, returnA:{...returnA}};
+  }
+
+  function copyTrackMix(mix) {
+    requireValue(fields(mix, ['gainDb','pan','mute','solo','sendA','limiter','latencyMs']) &&
+      number(mix.gainDb, -60, 12) && number(mix.pan, -1, 1) && number(mix.sendA, 0, 1) && number(mix.latencyMs, 0, 250) &&
+      typeof mix.mute === 'boolean' && typeof mix.solo === 'boolean' && typeof mix.limiter === 'boolean',
+      '트랙 믹서 설정과 값 범위를 확인하세요.');
+    return {...mix};
+  }
+
   function create() {
     return {
       kind:'formant-song', schemaVersion:VERSION, name:'새 곡', bars:32,
       tempos:[{tick:0, bpm:120}], meters:[{bar:1, numerator:4, denominator:4}],
-      tracks:[], assets:[],
+      tracks:[], assets:[], mix:createSongMix(),
     };
   }
 
@@ -250,10 +276,13 @@
   }
 
   function compile(song) {
-    const legacy = song?.schemaVersion === LEGACY_VERSION;
-    requireValue(fields(song, ['kind','schemaVersion','name','bars','tempos','meters','tracks','assets']) &&
-      song.kind === 'formant-song' && (legacy || song.schemaVersion === VERSION) && name(song.name) && integer(song.bars, 1, MAX_BARS) &&
+    const version = song?.schemaVersion;
+    const daw2 = version === DAW2_VERSION;
+    const hasMix = version === VERSION;
+    requireValue(fields(song, ['kind','schemaVersion','name','bars','tempos','meters','tracks','assets', ...(hasMix ? ['mix'] : [])]) &&
+      song.kind === 'formant-song' && (hasMix || daw2 || version === DAW3_VERSION) && name(song.name) && integer(song.bars, 1, MAX_BARS) &&
       list(song.tracks, 0, MAX_TRACKS) && list(song.assets, 0, 32), 'FORMANT 곡 파일의 버전, 이름, 마디 또는 트랙을 확인하세요.');
+    const mix = hasMix ? copySongMix(song.mix) : createSongMix();
     const barStarts = measureBars(song.bars, song.meters);
     const lengthTicks = barStarts.at(-1);
     const {tickToSeconds, secondsToTick, duration} = tempoClock(song.tempos, lengthTicks);
@@ -268,12 +297,15 @@
     const trackIds = new Set(), clipIds = new Set(), tracks = [];
     const savedTracks = song.tracks.map(track => {
       const rack = track?.type === 'rack';
-      requireValue(fields(track, ['id','name','type','clips', ...(rack ? ['patch'] : [])], rack && !legacy ? ['automation'] : []) &&
+      const optional = hasMix ? ['mix'] : [];
+      if (rack && !daw2) optional.push('automation');
+      requireValue(fields(track, ['id','name','type','clips', ...(rack ? ['patch'] : [])], optional) &&
         (rack || track.type === 'audio') && id(track.id) && name(track.name) && list(track.clips, 0, MAX_CLIPS) &&
         !trackIds.has(track.id), '트랙 유형, ID, 이름 또는 클립 수를 확인하세요.');
       trackIds.add(track.id);
-      const clips = track.clips.map(clip => copyClip(clip, rack, lengthTicks, assets, clipIds, legacy));
-      const saved = {id:track.id, name:track.name, type:track.type, clips};
+      const clips = track.clips.map(clip => copyClip(clip, rack, lengthTicks, assets, clipIds, daw2));
+      const trackMix = Object.hasOwn(track, 'mix') ? copyTrackMix(track.mix) : createTrackMix();
+      const saved = {id:track.id, name:track.name, type:track.type, clips, mix:trackMix};
       const playback = {...saved};
       if (rack) {
         const notes = clips.reduce((sum, clip) => sum + clip.notes.length, 0);
@@ -295,8 +327,13 @@
       tracks.push(playback);
       return saved;
     });
+    if (!hasMix) {
+      const activeTracks = savedTracks.filter(track => track.clips.length).length;
+      // Older songs divided their output by the number of tracks with clips.
+      if (activeTracks > 1) mix.masterDb = -20 * Math.log10(activeTracks);
+    }
     const savedSong = {...song, schemaVersion:VERSION, tempos:song.tempos.map(item => ({...item})), meters:song.meters.map(item => ({...item})),
-      tracks:savedTracks, assets:[...assets.values()]};
+      tracks:savedTracks, assets:[...assets.values()], mix};
     const metadata = {...savedSong, assets:savedSong.assets.map(asset => ({...asset, data:''}))};
     const metadataBytes = new TextEncoder().encode(JSON.stringify(metadata)).byteLength;
     requireValue(metadataBytes + encodedAudioBytes <= MAX_PROJECT_BYTES, '곡 파일의 한도는 36 MiB입니다.');
@@ -460,7 +497,7 @@
 
   root.FormantSong = Object.freeze({
     VERSION, PPQ, MAX_BARS, MAX_TRACKS, MAX_PROJECT_BYTES, MAX_AUDIO_BYTES,
-    create, createRack, compile, assetFromFile, assetBytes, verifyAsset, readProject,
+    create, createRack, createSongMix, createTrackMix, compile, assetFromFile, assetBytes, verifyAsset, readProject,
     automationTargets, gainAt, splitClip, repeatClip, resizeClip, setClipFades,
   });
 })(typeof window === 'undefined' ? globalThis : window);

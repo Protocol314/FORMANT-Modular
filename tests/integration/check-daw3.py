@@ -172,12 +172,15 @@ def verify_editing(page):
     expect(page.locator('#song-status')).to_contain_text('불러왔습니다')
     assert page.evaluate('FormantUI.getSong()') == song
 
-    legacy = page.evaluate("({...FormantSong.create(),schemaVersion:'1.0.0',name:'DAW2 legacy'})")
+    legacy = page.evaluate("""() => {
+      const {mix, ...song} = FormantSong.create();
+      return {...song,schemaVersion:'1.0.0',name:'DAW2 legacy'};
+    }""")
     page.locator('#song-open-file').set_input_files({
         'name':'legacy.song.json','mimeType':'application/json','buffer':json.dumps(legacy).encode(),
     })
     expect(page.locator('#song-name')).to_have_value('DAW2 legacy')
-    assert page.evaluate('FormantUI.getSong().schemaVersion') == '1.1.0'
+    assert page.evaluate('FormantUI.getSong().schemaVersion') == '1.2.0'
 
 
 def main():

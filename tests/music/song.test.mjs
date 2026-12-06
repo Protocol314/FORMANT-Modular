@@ -20,7 +20,7 @@ function score() {
   song.meters.push({bar:17, numerator:3, denominator:4});
   const patch = songs.createRack();
   song.tracks = ['bass', 'lead'].map((id, track) => ({
-    id, name:id, type:'rack', patch,
+    id, name:id, type:'rack', patch, mix:songs.createTrackMix(),
     clips:[{id:id + '-notes', name:'노트', startTick:16 * 4 * songs.PPQ, lengthTicks:1440,
       notes:[{tick:0, durationTicks:480, pitch:48 + 12 * track, velocity:.8}]}],
   }));
@@ -113,7 +113,7 @@ test('the project carries and validates actual embedded audio bytes on reopen', 
   assert.equal(asset.duration, .001);
   assert.deepEqual(Buffer.from(songs.assetBytes(asset)), bytes);
   source.assets.push(asset);
-  source.tracks.push({id:'audio', name:'오디오', type:'audio', clips:[
+  source.tracks.push({id:'audio', name:'오디오', type:'audio', mix:songs.createTrackMix(), clips:[
     {id:'audio-clip', name:'클립', startTick:30720, lengthTicks:1440, assetId:asset.id, offsetSeconds:.0005},
   ]});
   const file = value => new File([JSON.stringify(value)], 'song.json');
@@ -130,17 +130,82 @@ test('the project carries and validates actual embedded audio bytes on reopen', 
   assert.throws(() => songs.compile(offset), /오프셋/);
 });
 
-test('legacy song files migrate losslessly and preserve their embedded patch version', async () => {
+test('DAW2 and DAW3 files retain their content and playback level when migrating to the mixer', async () => {
+  for (const version of ['1.0.0', '1.1.0']) {
+    const source = score();
+    source.schemaVersion = version;
+    delete source.mix;
+    source.tracks.forEach(track => { delete track.mix; });
+    source.tracks.push({id:'silent', name:'빈 트랙', type:'audio', clips:[]});
+    const automation = [{nodeId:'osc', paramId:'volume', points:[{tick:0,value:-18}]}];
+    if (version === '1.1.0') source.tracks[0].automation = automation;
+    const original = snapshot(source);
+    const file = new File([JSON.stringify(source)], 'legacy.song.json');
+    const migrated = await songs.readProject(file);
+    const expectedMix = {...songs.createSongMix(), masterDb:-20 * Math.log10(2)};
+    assert.deepEqual(snapshot(migrated), snapshot({...original, schemaVersion:'1.2.0', mix:expectedMix,
+      tracks:original.tracks.map(track => ({...track, mix:songs.createTrackMix()}))}));
+    assert.equal(migrated.tracks[0].patch.schemaVersion, '1.0.0');
+    assert.deepEqual(snapshot(source), original);
+    assert.deepEqual(snapshot(songs.compile(migrated).song), snapshot(migrated));
+    assert.throws(() => songs.compile({...source, mix:songs.createSongMix()}), /버전/);
+    source.tracks[0].mix = songs.createTrackMix();
+    assert.throws(() => songs.compile(source), /트랙/);
+    delete source.tracks[0].mix;
+    source.tracks.length = 1;
+    assert.equal(songs.compile(source).song.mix.masterDb, 0);
+    if (version === '1.0.0') {
+      source.tracks[0].automation = automation;
+      assert.throws(() => songs.compile(source), /트랙/);
+    }
+  }
+});
+
+test('new tracks default to unity and explicit mixer settings survive a project round trip', async () => {
   const source = score();
-  source.schemaVersion = '1.0.0';
-  const original = snapshot(source);
-  const file = new File([JSON.stringify(source)], 'legacy.song.json');
-  const migrated = await songs.readProject(file);
-  assert.deepEqual(snapshot(migrated), {...original, schemaVersion:'1.1.0'});
-  assert.equal(migrated.tracks[0].patch.schemaVersion, '1.0.0');
-  assert.deepEqual(snapshot(source), original);
-  source.tracks[0].automation = [];
-  assert.throws(() => songs.compile(source), /트랙/);
+  source.mix = {masterDb:-4, returnA:{enabled:false, gainDb:-8.5, decaySeconds:2.25}};
+  source.tracks[0].mix = {gainDb:3, pan:-.45, mute:true, solo:true, sendA:.27, limiter:true, latencyMs:13.75};
+  delete source.tracks[1].mix;
+  const expectedTrackMix = {gainDb:0, pan:0, mute:false, solo:false, sendA:0, limiter:false, latencyMs:0};
+  assert.deepEqual(snapshot(songs.create().mix), {masterDb:0, returnA:{enabled:true, gainDb:-12, decaySeconds:1.5}});
+  const compiled = songs.compile(source);
+  assert.deepEqual(snapshot(compiled.tracks[0].mix), source.tracks[0].mix);
+  assert.deepEqual(snapshot(compiled.tracks[1].mix), expectedTrackMix);
+  assert.equal(source.tracks[1].mix, undefined);
+  const reopened = await songs.readProject(new File([JSON.stringify(compiled.song)], 'mixed.song.json'));
+  assert.deepEqual(snapshot(reopened.mix), source.mix);
+  assert.deepEqual(snapshot(reopened), snapshot(compiled.song));
+});
+
+test('mixer validation rejects unknown keys, wrong types and values outside their bounds', () => {
+  const sample = songs.compile(score()).song;
+  for (const mutate of [
+    song => { delete song.mix; },
+    song => { song.mix.masterDb = -60.01; },
+    song => { song.mix.returnA.gainDb = 12.01; },
+    song => { song.mix.returnA.enabled = 0; },
+    song => { song.mix.returnA.decaySeconds = 8.01; },
+    song => { song.mix.returnA.unexpected = true; },
+    song => { song.tracks[0].mix.gainDb = Infinity; },
+    song => { song.tracks[0].mix.pan = -1.01; },
+    song => { song.tracks[0].mix.mute = 'false'; },
+    song => { delete song.tracks[0].mix.solo; },
+    song => { song.tracks[0].mix.sendA = 1.01; },
+    song => { song.tracks[0].mix.limiter = null; },
+    song => { song.tracks[0].mix.latencyMs = 250.01; },
+    song => { song.tracks[0].mix.unexpected = true; },
+  ]) {
+    const malformed = snapshot(sample);
+    mutate(malformed);
+    assert.throws(() => songs.compile(malformed), /버전|믹서|리턴/);
+  }
+  assert.doesNotThrow(() => {
+    const {mix, tracks} = snapshot(sample);
+    mix.masterDb = -60;
+    Object.assign(mix.returnA, {gainDb:12, decaySeconds:.1});
+    Object.assign(tracks[0].mix, {gainDb:12, pan:1, sendA:1, latencyMs:250});
+    songs.compile({...sample, mix, tracks});
+  });
 });
 
 test('rack automation retains step points across migration round trips and enforces its target', () => {

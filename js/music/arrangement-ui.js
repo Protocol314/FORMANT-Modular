@@ -5,6 +5,7 @@
   const notes = ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
   const pitchName = pitch => notes[pitch % 12] + (Math.floor(pitch / 12) - 1);
   const playingKeys = ['A','W','S','E','D','F','T','G','Y','H','U','J','K'];
+  const stemSetMaxBytes = 256 * 1024 ** 2;
 
   function element(tag, value, className) {
     const item = root.document.createElement(tag);
@@ -21,7 +22,7 @@
   }
 
   function download(data, name, mime) {
-    const url = URL.createObjectURL(new Blob([data], {type:mime}));
+    const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], {type:mime}));
     const link = element('a');
     link.href = url;
     link.download = name;
@@ -78,6 +79,63 @@
           </div>
           <p class="song-status" id="song-status" role="status"></p>
         </div>
+        <details class="song-section song-map song-mixer" id="song-mixer">
+          <summary>믹서</summary>
+          <div class="song-mix-layout">
+            <div class="song-mix-scroll" tabindex="0" aria-label="트랙 채널">
+              <div class="song-mix-channels" id="song-mix-channels"></div>
+            </div>
+            <div class="song-mix-buses">
+              <fieldset class="song-mix-strip master">
+                <legend>마스터</legend>
+                <label>레벨 (dB) <input type="number" id="song-mix-master-db" min="-60" max="12" step="any" required></label>
+              </fieldset>
+              <fieldset class="song-mix-strip return">
+                <legend>리턴 A · 룸</legend>
+                <label class="song-mix-check"><input type="checkbox" id="song-mix-return-enabled"> 사용</label>
+                <label>레벨 (dB) <input type="number" id="song-mix-return-db" min="-60" max="12" step="any" required></label>
+                <label>감쇠 시간 (초) <input type="number" id="song-mix-return-decay" min="0.1" max="8" step="any" required></label>
+              </fieldset>
+            </div>
+          </div>
+          <p class="song-mix-help">병렬 룸 리턴으로 보낼 신호의 비율을 센드 A에서 조절합니다. 랙·소스의 지연을 입력하면 인서트 지연과 함께 트랙 간 보상에 반영됩니다.</p>
+          <p class="song-status" id="song-mix-status" role="status"></p>
+        </details>
+        <details class="song-section song-map song-export" id="song-export">
+          <summary>WAV · 스템 내보내기</summary>
+          <div class="song-export-body">
+            <p>모든 파일은 1마디 시작에서 출발하며 잔향을 포함한 길이가 같습니다. 스템에는 트랙 믹서 설정이 반영됩니다.</p>
+            <fieldset class="song-export-options" id="song-export-options" aria-label="WAV 내보내기 설정">
+              <label>내보낼 파일
+                <select id="song-export-mode">
+                  <option value="master">마스터 WAV</option>
+                  <option value="stems">마스터 + 트랙 · 리턴 스템</option>
+                </select>
+              </label>
+              <label>샘플 레이트
+                <select id="song-export-rate">
+                  <option value="44100">44.1 kHz</option>
+                  <option value="48000" selected>48 kHz</option>
+                  <option value="96000">96 kHz</option>
+                </select>
+              </label>
+              <label>WAV 형식
+                <select id="song-export-format">
+                  <option value="pcm16">PCM 16비트</option>
+                  <option value="pcm24" selected>PCM 24비트</option>
+                  <option value="float32">Float32</option>
+                </select>
+              </label>
+              <label>잔향 (초) <input type="number" id="song-export-tail" min="0" max="30" step="any" value="2" required></label>
+            </fieldset>
+            <div class="song-controls">
+              <button type="button" class="button primary compact" id="song-export-start">WAV 만들기</button>
+              <button type="button" class="button secondary compact" id="song-export-cancel" hidden>취소</button>
+            </div>
+            <p class="song-status" id="song-export-status" role="status"></p>
+            <ul class="song-export-results" id="song-export-results" aria-label="준비된 WAV 파일"></ul>
+          </div>
+        </details>
         <div class="song-detail">
         <div class="song-editors">
           <div class="song-section song-clip-editor">
@@ -176,7 +234,9 @@
     let selectedTrack = null, selectedClip = null, selectedNote = null, cursorTick = 0;
     let cursor = {pitch:60, tick:0}, pianoClip = null, frame = 0, busy = '';
     let importTrack = null, fileRequest = 0, playRequest = 0, pausedLoop;
-    let recording = null;
+    let recording = null, exportJob = null;
+    const exportStart = $('#song-export-start'), exportCancel = $('#song-export-cancel');
+    const exportOptions = $('#song-export-options'), exportResults = $('#song-export-results');
     const pressedNotes = new Map();
     let audio;
     audio = root.FormantSongAudio.create({onStateChange: state => {
@@ -189,36 +249,46 @@
     const copy = value => root.FormantCore.clone(value);
     const newId = prefix => [prefix, ...root.crypto.getRandomValues(new Uint32Array(3))].join('-');
 
-    function report(message = '', error = false) {
-      const status = $('#song-status');
+    function report(message = '', error = false, selector = '#song-status') {
+      const status = $(selector);
       status.textContent = message;
       status.classList.toggle('error', error);
     }
 
     function handleError(error) { report(error.message || String(error), true); }
 
-    function replaceSong(next, changed) {
-      if (['playing','paused','loading'].includes(audio.position().state)) {
+    function replaceSong(next, changed, mixOnly = false) {
+      if (['playing','paused','loading'].includes(audio.position().state) && !(mixOnly && audio.applyCompiledMix(next))) {
         cursorTick = audio.position().tick;
         void Promise.resolve(audio.stop()).catch(handleError);
-        report('변경된 편곡은 다음 재생부터 적용됩니다.');
+        if (mixOnly) report('신호 경로가 바뀌어 재생을 정지했습니다. 다음 재생부터 적용됩니다.', false, '#song-mix-status');
+        else report('변경된 편곡은 다음 재생부터 적용됩니다.');
       }
+      if (exportJob || exportResults.childElementCount) invalidateExport('편곡이 바뀌었습니다. WAV를 다시 만드세요.');
       compiled = next;
       dirty = changed;
-      normalizeSelection();
-      render();
+      if (mixOnly) {
+        renderMixer();
+        updateTransport();
+      } else {
+        normalizeSelection();
+        render();
+      }
     }
 
-    function edit(mutator) {
+    function edit(mutator, mixOnly = false) {
       try {
         if (recording || busy === 'capture' || busy === 'finish-take') throw new Error('녹음이나 캡처가 끝난 뒤 편곡을 변경하세요.');
-        const draft = copy(compiled.song);
+        const {song} = compiled;
+        const draft = mixOnly ? {...song, mix:copy(song.mix), tracks:song.tracks.map(track => ({...track,mix:{...track.mix}}))} : copy(song);
         mutator(draft);
         const next = model.compile(draft);
-        replaceSong(next, true);
+        if (mixOnly) report('', false, '#song-mix-status');
+        replaceSong(next, true, mixOnly);
         return true;
       } catch (error) {
-        handleError(error);
+        if (mixOnly) report(error.message || String(error), true, '#song-mix-status');
+        else handleError(error);
         return false;
       }
     }
@@ -265,6 +335,7 @@
       $('#song-record-keys').hidden = !noteArmed || !active;
       const capture = $('#song-capture-rack');
       if (capture) capture.disabled = !supportsAudio || armed || Boolean(busy);
+      exportStart.disabled = !supportsAudio || armed || Boolean(busy || exportJob) || !compiled.song.tracks.some(track => track.clips.length);
       if (state.error) report(state.error, true);
       if (!active || host.hidden) {
         root.cancelAnimationFrame(frame);
@@ -644,8 +715,135 @@
 
     function safeName(name) { return name.replace(/[^\w가-힣.-]+/g, '-').slice(0, 100) || 'formant'; }
 
+    function renderMixer() {
+      const channels = $('#song-mix-channels');
+      const focused = channels.contains(root.document.activeElement) ? root.document.activeElement : null;
+      const focusedTrack = focused?.closest('[data-song-mix-track]')?.dataset.songMixTrack;
+      const {song} = compiled;
+      const info = root.FormantSongAudio.compiledLatencyInfo(compiled, 48000);
+      const strips = song.tracks.map(track => {
+        const strip = element('fieldset', undefined, 'song-mix-strip ' + track.type);
+        const legend = element('legend', track.name);
+        legend.title = track.name;
+        strip.dataset.songMixTrack = track.id;
+        strip.append(legend, element('small', track.type === 'rack' ? '랙' : '오디오'));
+        const change = (field, value) => edit(draft => { findTrack(draft, track.id).mix[field] = value; }, true);
+        const toggles = element('div', undefined, 'song-mix-toggles');
+        for (const [field, label] of [['mute','뮤트'], ['solo','솔로'], ['limiter','리미터']]) {
+          const toggle = button(label, () => change(field, !track.mix[field]));
+          toggle.dataset.songMixField = field;
+          toggle.setAttribute('aria-pressed', String(track.mix[field]));
+          toggles.append(toggle);
+        }
+        strip.append(toggles);
+        for (const [field, label, min, max, step] of [
+          ['gainDb','레벨 (dB)',-60,12,0.1], ['pan','팬',-1,1,0.01],
+          ['sendA','센드 A',0,1,0.01], ['latencyMs','소스 지연 (ms)',0,250],
+        ]) {
+          const row = element('div', undefined, 'song-mix-row');
+          const name = element('label', label);
+          const input = element('input');
+          Object.assign(input, {type:'number', min, max, step:'any', required:true, value:track.mix[field]});
+          input.dataset.songMixField = field;
+          name.append(input);
+          row.append(name);
+          if (step) {
+            const fader = element('input');
+            Object.assign(fader, {type:'range', min, max, step, value:track.mix[field]});
+            fader.dataset.songMixField = field + '-fader';
+            fader.setAttribute('aria-label', label + ' 슬라이더');
+            fader.addEventListener('input', () => { input.value = fader.value; });
+            fader.addEventListener('change', () => {
+              if (!change(field, fader.valueAsNumber)) fader.value = input.value = track.mix[field];
+            });
+            row.append(fader);
+          }
+          input.addEventListener('change', () => {
+            if (!change(field, input.valueAsNumber)) input.value = track.mix[field];
+          });
+          strip.append(row);
+        }
+        const frames = info.tracks.find(item => item.id === track.id).compensationFrames;
+        const compensation = element('output', '보상 +' + (1000 * frames / info.sampleRate).toFixed(2) + ' ms', 'song-mix-compensation');
+        compensation.dataset.songMixCompensation = '';
+        strip.append(compensation);
+        return strip;
+      });
+      channels.replaceChildren(...(strips.length ? strips : [element('p', '트랙을 추가하면 채널이 표시됩니다.', 'song-empty')]));
+      if (focusedTrack && focused.dataset.songMixField) {
+        channels.querySelector(`[data-song-mix-track="${focusedTrack}"] [data-song-mix-field="${focused.dataset.songMixField}"]`)
+          ?.focus({preventScroll:true});
+      }
+      setValue('#song-mix-master-db', song.mix.masterDb);
+      $('#song-mix-return-enabled').checked = song.mix.returnA.enabled;
+      setValue('#song-mix-return-db', song.mix.returnA.gainDb);
+      setValue('#song-mix-return-decay', song.mix.returnA.decaySeconds);
+    }
+
+    function invalidateExport(message = '') {
+      exportJob?.abort();
+      exportCancel.disabled = Boolean(exportJob);
+      exportResults.replaceChildren();
+      report(message, false, '#song-export-status');
+    }
+
+    async function exportWav() {
+      if (exportStart.disabled) return;
+      invalidateExport();
+      const job = new AbortController();
+      exportJob = job;
+      exportCancel.hidden = false;
+      exportOptions.disabled = true;
+      updateTransport();
+      try {
+        const {song, lengthTicks, tickToSeconds} = compiled;
+        const tailSeconds = number('#song-export-tail');
+        if (!Number.isFinite(tailSeconds) || tailSeconds < 0 || tailSeconds > 30) throw new Error('잔향 시간은 0~30초 사이로 지정하세요.');
+        const sampleRate = Number($('#song-export-rate').value), format = $('#song-export-format').value;
+        const files = [{key:'master',output:'master',label:'마스터',suffix:'master'}];
+        if ($('#song-export-mode').value === 'stems') {
+          files.push(...song.tracks.map((track, index) => ({
+            key:track.id, output:{trackId:track.id}, label:track.name,
+            suffix:'track-' + String(index + 1).padStart(2, '0') + '-' + safeName(track.name),
+          })));
+          if (song.mix.returnA.enabled) files.push({key:'returnA',output:'returnA',label:'리턴 A · 룸',suffix:'return-a'});
+        }
+        const frames = Math.round(tickToSeconds(lengthTicks) * sampleRate) + Math.round(tailSeconds * sampleRate);
+        if (root.FormantWav.estimate(frames, sampleRate, format).outputBytes * files.length > stemSetMaxBytes) {
+          throw new Error('WAV 세트가 256 MiB를 초과합니다. 샘플 레이트나 비트 깊이를 낮추거나 마스터 WAV만 선택하세요.');
+        }
+        const ready = [];
+        for (const [index, file] of files.entries()) {
+          report(`WAV 렌더링 중 (${index + 1}/${files.length}) · ${file.label}`, false, '#song-export-status');
+          const pcm = await audio.render(song, {sampleRate, tailSeconds, output:file.output});
+          job.signal.throwIfAborted();
+          const blob = await root.FormantWav.encode(pcm, sampleRate, format, {signal:job.signal});
+          job.signal.throwIfAborted();
+          const name = safeName(song.name) + '-' + file.suffix + '.wav';
+          const item = element('li');
+          const save = button('저장', () => download(blob, name, 'audio/wav'));
+          save.dataset.songExportOutput = file.key;
+          save.dataset.songExportKind = typeof file.output === 'object' ? 'track' : file.output;
+          save.setAttribute('aria-label', file.label + ' WAV 저장');
+          item.append(element('span', name), save);
+          ready.push(item);
+        }
+        exportResults.replaceChildren(...ready);
+        report(`WAV ${files.length}개를 만들었습니다.`, false, '#song-export-status');
+      } catch (error) {
+        if (!job.signal.aborted) report(error.message || String(error), true, '#song-export-status');
+      } finally {
+        exportJob = null;
+        exportOptions.disabled = false;
+        exportCancel.hidden = true;
+        exportCancel.disabled = false;
+        updateTransport();
+      }
+    }
+
     function loadSong(song) {
       const next = model.compile(song);
+      report('', false, '#song-mix-status');
       selectedTrack = selectedClip = selectedNote = null;
       cursorTick = 0;
       pianoClip = null;
@@ -673,6 +871,7 @@
       renderMap();
       renderAutomation();
       renderPiano();
+      renderMixer();
       updateTransport();
     }
 
@@ -1094,6 +1293,19 @@
     });
     click('#song-open', () => selectFile('#song-open-file'));
     click('#song-save', exportSong);
+    for (const [selector, setMix] of [
+      ['#song-mix-master-db', (mix, value) => { mix.masterDb = value; }],
+      ['#song-mix-return-enabled', (mix, value) => { mix.returnA.enabled = value; }],
+      ['#song-mix-return-db', (mix, value) => { mix.returnA.gainDb = value; }],
+      ['#song-mix-return-decay', (mix, value) => { mix.returnA.decaySeconds = value; }],
+    ]) on(selector, 'change', event => {
+      const input = event.target;
+      const value = input.type === 'checkbox' ? input.checked : input.valueAsNumber;
+      if (!edit(draft => setMix(draft.mix, value), true)) renderMixer();
+    });
+    on('#song-export-options', 'change', () => invalidateExport());
+    click('#song-export-start', () => void exportWav());
+    click('#song-export-cancel', () => invalidateExport('WAV 내보내기를 취소했습니다.'));
     click('#song-add-rack', () => addTrack('rack'));
     click('#song-add-audio', () => addTrack('audio'));
     click('#song-play', () => void play());
@@ -1214,7 +1426,11 @@
     bindFile('#song-audio-file', openAudio);
     bindFile('#song-rack-file', openRackFile);
     mountRecordKeys();
-    if (!supportsAudio) report('곡을 편집하고 저장할 수 있습니다. 재생은 localhost 또는 HTTPS에서 실행합니다.');
+    if (!supportsAudio) {
+      exportOptions.disabled = true;
+      report('곡을 편집하고 저장할 수 있습니다. 재생은 localhost 또는 HTTPS에서 실행합니다.');
+      report('WAV 내보내기는 localhost 또는 HTTPS에서 실행합니다.', false, '#song-export-status');
+    }
     render();
 
     return Object.freeze({

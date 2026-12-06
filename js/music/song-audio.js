@@ -7,6 +7,121 @@
   const LOOP_LOOKAHEAD_SECONDS = .25;
   const rackAudio = () => root.FormantAudio.rack;
   const hasNoteInput = plan => plan.nodes.some(node => node.moduleId === 'note-input' && plan.activeNodeIds.includes(node.id));
+  const dbToGain = db => 10 ** (db / 20);
+
+  function trackLatency(compiled, sampleRate, recordTrackId) {
+    let maxFrames = 0;
+    const tracks = compiled.tracks.map(track => {
+      const declared = Math.round(track.mix.latencyMs * sampleRate / 1000);
+      const insert = track.mix.limiter ? rackAudio().limiterLatencyFrames(sampleRate) : 0;
+      const latencyFrames = declared + insert;
+      if (track.clips.length || track.id === recordTrackId) maxFrames = Math.max(maxFrames, latencyFrames);
+      return {id:track.id, latencyFrames};
+    });
+    for (const track of tracks) track.compensationFrames = Math.max(0, maxFrames - track.latencyFrames);
+    return {sampleRate, maxFrames, tracks};
+  }
+
+  function compiledLatencyInfo(compiled, sampleRate = 48000) {
+    if (!Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 192000) {
+      throw new Error('지연 보상 샘플 레이트가 올바르지 않습니다.');
+    }
+    return trackLatency(compiled, sampleRate);
+  }
+
+  function createMixer(compiled, session, destination, latency, offline, output = 'master') {
+    const {native} = session;
+    const {mix} = compiled.song;
+    const nodes = [], worklets = [], channels = new Map();
+    let effect, wet, usedReturn = false;
+
+    function gain(stereo = false) {
+      const node = native.createGain();
+      if (stereo) {
+        node.channelCount = 2;
+        node.channelCountMode = 'explicit';
+      }
+      nodes.push(node);
+      return node;
+    }
+
+    const master = gain(true);
+    function dispose() {
+      for (const node of nodes) node.disconnect();
+      for (const node of worklets) node.port.close();
+      effect?.dispose();
+    }
+
+    function set(param, value, time) {
+      if (time === undefined) param.value = value;
+      else {
+        param.cancelScheduledValues(time);
+        param.setTargetAtTime(value, time, .004);
+      }
+    }
+
+    function update(next, time) {
+      const anySolo = next.tracks.some(track => track.mix.solo);
+      set(master.gain, dbToGain(next.song.mix.masterDb), time);
+      if (wet) set(wet.gain, dbToGain(next.song.mix.returnA.gainDb), time);
+      for (const track of next.tracks) {
+        const channel = channels.get(track.id);
+        if (!channel) continue;
+        const {gainDb, pan, mute, solo, sendA} = track.mix;
+        const audible = !mute && (!anySolo || solo);
+        set(channel.fader.gain, audible ? dbToGain(gainDb) : 0, time);
+        set(channel.panner.pan, pan, time);
+        if (channel.send) {
+          set(channel.send.gain, sendA, time);
+          usedReturn ||= audible && sendA > 0;
+        }
+      }
+    }
+
+    try {
+      master.connect(destination);
+      let sendBus;
+      if (mix.returnA.enabled && (output === 'master' || output === 'returnA')) {
+        sendBus = gain(true);
+        wet = gain(true);
+        effect = root.FormantSourceEffects.reverb({id:'song-return-a',
+          params:{wet:1, preDelay:0, decay:mix.returnA.decaySeconds}}, {native, seed:1, offline});
+        sendBus.connect(effect.inputs.in);
+        effect.outputs.out.connect(wet).connect(master);
+      }
+      for (const [index, track] of compiled.tracks.entries()) {
+        if (typeof output === 'object' && track.id !== output.trackId) continue;
+        const input = gain(true), fader = gain();
+        const panner = native.createStereoPanner();
+        nodes.push(panner);
+        let signal = input;
+        const delay = latency.tracks[index].compensationFrames;
+        if (track.mix.limiter) {
+          const limiter = rackAudio().createLimiter(session);
+          worklets.push(limiter);
+          nodes.push(limiter);
+          signal = signal.connect(limiter);
+        }
+        if (delay > 0) {
+          const compensation = rackAudio().delayTrack(session, delay);
+          worklets.push(compensation);
+          nodes.push(compensation);
+          signal = signal.connect(compensation);
+        }
+        signal.connect(panner).connect(fader);
+        if (output !== 'returnA') fader.connect(master);
+        const send = sendBus && gain();
+        if (send) fader.connect(send).connect(sendBus);
+        channels.set(track.id, {input,fader,panner,send});
+      }
+      update(compiled);
+      return {channels, update, dispose,
+        tailFrames:() => usedReturn ? Math.round(mix.returnA.decaySeconds * native.sampleRate) : 0};
+    } catch (error) {
+      dispose();
+      throw error;
+    }
+  }
 
   function segmentPlan(compiled, startTick, endTick, sampleRate, recordTrackId) {
     const toFrame = tick => Math.round(compiled.tickToSeconds(tick) * sampleRate);
@@ -119,20 +234,15 @@
     return [...points.entries()];
   }
 
-  function arrange(compiled, session, destination, prepared, window, requestedOrigin, offline) {
+  function arrange(compiled, session, mixer, prepared, window, requestedOrigin, offline) {
     const {native} = session;
     const rate = native.sampleRate;
-    const master = native.createGain();
-    const level = 1 / Math.max(1, compiled.tracks.filter(track => track.clips.length).length, window.tracks.length);
-    master.gain.value = 0;
-    master.connect(destination);
     const racks = [], sources = [];
     let disposed = false;
 
     function dispose() {
       if (disposed) return;
       disposed = true;
-      master.disconnect();
       for (const {graph, bus} of racks) {
         graph.dispose();
         bus.disconnect();
@@ -147,6 +257,8 @@
     try {
       const tempo = compiled.song.tempos.findLast(item => item.tick <= window.startTick).bpm;
       for (const {track, regions, notes, usesNotes} of window.tracks) {
+        const channel = mixer.channels.get(track.id);
+        if (!channel) continue;
         if (track.type === 'audio') {
           for (const region of regions) {
             const buffer = prepared.buffers.get(region.clip.assetId);
@@ -158,8 +270,8 @@
             source.buffer = buffer;
             const points = clipLevelPoints(compiled, region, window, rate);
             const gain = points ? native.createGain() : null;
-            source.connect(gain ?? master);
-            gain?.connect(master);
+            source.connect(gain ?? channel.input);
+            gain?.connect(channel.input);
             sources.push({source,gain,points,start:region.start,offset,length,started:false});
           }
           continue;
@@ -167,8 +279,8 @@
 
         const {plan,events} = automateTrack(track, window, tempo, compiled.song.tempos);
         const bus = native.createGain();
-        bus.connect(master);
-        bus.gain.value = usesNotes ? 1 : 0;
+        bus.connect(channel.input);
+        bus.gain.value = 0;
         let graph;
         try {
           graph = rackAudio().build(plan, session, bus, {offline, notes, assets:prepared.racks.get(track.id)});
@@ -183,10 +295,11 @@
       const origin = offline ? requestedOrigin
         : Math.max(requestedOrigin, Math.ceil((native.currentTime + LEAD_SECONDS) * rate));
       const timeAt = frame => (origin + frame) / rate;
-      master.gain.setValueAtTime(level, timeAt(0));
-      master.gain.setValueAtTime(0, timeAt(window.frames));
       for (const {graph,bus,events,regions,usesNotes} of racks) {
-        if (!usesNotes) {
+        if (usesNotes) {
+          bus.gain.setValueAtTime(1, timeAt(0));
+          bus.gain.setValueAtTime(0, timeAt(window.frames));
+        } else {
           const ordered = regions.slice().sort((a,b) => a.start - b.start);
           let from = ordered[0].start, end = ordered[0].end;
           function queueRegion() {
@@ -231,9 +344,10 @@
     function position() {
       if (current) {
         const frame = Math.floor(session.native.currentTime * session.native.sampleRate);
-        const segment = current.segments.findLast(part => part.origin <= frame) ?? current.segments[0];
+        const aligned = frame - current.latency.maxFrames;
+        const segment = current.segments.findLast(part => part.origin <= aligned) ?? current.segments[0];
         if (segment) {
-          const offset = Math.max(0, Math.min(segment.window.frames, frame - segment.origin));
+          const offset = Math.max(0, Math.min(segment.window.frames, aligned - segment.origin));
           tick = Math.max(segment.window.startTick,
             current.compiled.secondsToTick((segment.window.start + offset) / session.native.sampleRate));
         }
@@ -253,6 +367,7 @@
       if (!current) return;
       session.tone.off('tick', pump);
       for (const segment of current.segments) segment.dispose();
+      current.mixer.dispose();
       current = null;
       meter?.clear();
     }
@@ -377,10 +492,10 @@
       const frame = Math.floor(session.native.currentTime * rate);
       const segments = current.segments;
       position();
-      while (segments.length > 1 && segments[0].end <= frame) segments.shift().dispose();
+      while (segments.length > 1 && segments[0].end + current.latency.maxFrames <= frame) segments.shift().dispose();
       const last = segments.at(-1);
       if (!current.loop) {
-        if (last.end > frame) return;
+        if (last.end + current.latency.maxFrames + current.mixer.tailFrames() > frame) return;
         sealTake(last.end);
         release();
         tick = lengthTicks;
@@ -390,7 +505,7 @@
       if (segments.length === 1 && last.end <= frame + rate * LOOP_LOOKAHEAD_SECONDS) {
         try {
           // Queues work ahead of the deadline; the audio clock fixes all cycle boundaries.
-          segments.push(arrange(current.compiled, session, meter.bus, current.prepared, current.loopWindow, last.end, false));
+          segments.push(arrange(current.compiled, session, current.mixer, current.prepared, current.loopWindow, last.end, false));
         } catch (failure) {
           release();
           change('error', failure.message);
@@ -415,11 +530,15 @@
       const rate = session.native.sampleRate;
       const window = segmentPlan(compiled, start, end, rate, armed?.trackId);
       const loopWindow = loop && segmentPlan(compiled, loop.startTick, loop.endTick, rate);
-      const first = arrange(compiled, session, meter.bus, prepared, window, 0, false);
+      const latency = trackLatency(compiled, rate, armed?.trackId);
+      const mixer = createMixer(compiled, session, meter.bus, latency, false);
+      let first;
+      try { first = arrange(compiled, session, mixer, prepared, window, 0, false); }
+      catch (failure) { mixer.dispose(); throw failure; }
       release();
       tick = start;
       lengthTicks = compiled.lengthTicks;
-      current = {compiled, prepared, loop, loopWindow, segments:[first]};
+      current = {compiled, prepared, loop, loopWindow, segments:[first], latency, mixer};
       if (armed) {
         take = {...armed,compiled,rate,segment:first,startTick:start,
           graph:first.racks.find(rack => rack.trackId === armed.trackId).graph,
@@ -520,28 +639,62 @@
       return change('stopped');
     }
 
-    async function render(song, {sampleRate = 48000, startTick = 0, endTick} = {}) {
+    function applyCompiledMix(next) {
+      if (!current) return status !== 'loading';
+      const {compiled, mixer} = current;
+      const before = compiled.song.mix.returnA, after = next.song.mix.returnA;
+      if (before.enabled !== after.enabled || before.decaySeconds !== after.decaySeconds ||
+          compiled.tracks.length !== next.tracks.length || next.tracks.some((track, index) => {
+            const prior = compiled.tracks[index];
+            return prior.id !== track.id || prior.mix.limiter !== track.mix.limiter || prior.mix.latencyMs !== track.mix.latencyMs;
+          })) return false;
+      const mixes = new Map(next.tracks.map(track => [track.id, track.mix]));
+      current.compiled = {...compiled, song:{...compiled.song,mix:next.song.mix},
+        tracks:compiled.tracks.map(track => ({...track,mix:mixes.get(track.id)}))};
+      mixer.update(current.compiled, session.native.currentTime);
+      return true;
+    }
+
+    async function render(song, {sampleRate = 48000, startTick = 0, endTick, tailSeconds = 0, output = 'master'} = {}) {
       if (disposed) throw new Error('곡 엔진이 종료되었습니다.');
       const compiled = root.FormantSong.compile(song);
+      if (output !== 'master' && output !== 'returnA') {
+        const trackId = typeof output === 'string' ? output : output?.trackId;
+        if (!compiled.tracks.some(track => track.id === trackId)) throw new Error('내보낼 트랙을 확인하세요.');
+        output = {trackId};
+      }
       endTick ??= compiled.lengthTicks;
       if (!Number.isFinite(startTick) || !Number.isFinite(endTick) ||
           startTick < 0 || startTick >= endTick || endTick > compiled.lengthTicks) {
         throw new Error('곡의 렌더 구간을 확인하세요.');
       }
       const compositionSeconds = compiled.tickToSeconds(endTick) - compiled.tickToSeconds(startTick);
-      const budget = root.FormantOffline.settings({compositionSeconds, sampleRate, format:'float32'});
+      const budget = root.FormantOffline.settings({compositionSeconds, tailSeconds, sampleRate, format:'float32'});
       const window = segmentPlan(compiled, startTick, endTick, sampleRate);
-      const offline = root.FormantAudioContexts.offline(window.frames, sampleRate, true);
-      let segment;
+      const latency = trackLatency(compiled, sampleRate);
+      const frames = window.frames + budget.tailFrames;
+      const extraBytes = latency.maxFrames ? (frames + latency.maxFrames) * 2 * Float32Array.BYTES_PER_ELEMENT : 0;
+      const offline = root.FormantAudioContexts.offline(frames + latency.maxFrames, sampleRate, true);
+      let segment, mixer;
       try {
         const assets = await prepare(offline, compiled);
-        if (budget.workingBytes + 2 * assets.bytes > root.FormantWav.maxWorkingBytes) {
+        if (budget.workingBytes + extraBytes + 2 * assets.bytes > root.FormantWav.maxWorkingBytes) {
           throw new Error('곡의 작업 메모리 한도를 초과합니다. 샘플 레이트나 렌더 구간을 줄이세요.');
         }
-        segment = arrange(compiled, offline, offline.native.destination, assets, window, 0, true);
-        return (await offline.tone.render(false)).get();
+        if (compiled.tracks.some(track => track.mix.limiter) || latency.tracks.some(track => track.compensationFrames)) {
+          await rackAudio().prepareMonitor(offline);
+        }
+        mixer = createMixer(compiled, offline, offline.native.destination, latency, true, output);
+        segment = arrange(compiled, offline, mixer, assets, window, 0, true);
+        const rendered = (await offline.tone.render(false)).get();
+        if (!latency.maxFrames) return rendered;
+        const aligned = offline.native.createBuffer(2, frames, sampleRate);
+        for (let channel = 0; channel < 2; channel++) {
+          aligned.copyToChannel(rendered.getChannelData(channel).subarray(latency.maxFrames), channel);
+        }
+        return aligned;
       } finally {
-        try { segment?.dispose(); }
+        try { segment?.dispose(); mixer?.dispose(); }
         finally { offline.tone.dispose(); }
       }
     }
@@ -567,7 +720,8 @@
         if (rack.clips.length) throw new Error('캡처 구간에 랙 클립이 없습니다.');
         rack.clips.push({id:'capture-source',name:'랙 캡처',startTick,lengthTicks:endTick-startTick,notes:[]});
       }
-      return render({...compiled.song, tracks:[rack], assets:[]}, {sampleRate,startTick,endTick});
+      return render({...compiled.song, mix:root.FormantSong.createSongMix(),
+        tracks:[{...rack,mix:root.FormantSong.createTrackMix()}], assets:[]}, {sampleRate,startTick,endTick,output:{trackId}});
     }
 
     async function dispose() {
@@ -582,9 +736,11 @@
 
     return Object.freeze({
       play, pause, resume, stop, seek, position, render, dispose, note, finishNotes, captureRack, startAudioTake, finishAudioTake,
+      applyCompiledMix, applyMix: song => applyCompiledMix(root.FormantSong.compile(song)),
       measureOutput: () => meter?.measure() ?? {peak:0,rms:0,sampleRate:null},
     });
   }
 
-  root.FormantSongAudio = Object.freeze({create});
+  root.FormantSongAudio = Object.freeze({create, compiledLatencyInfo,
+    latencyInfo:(song, sampleRate) => compiledLatencyInfo(root.FormantSong.compile(song), sampleRate)});
 })(typeof window !== 'undefined' ? window : globalThis);

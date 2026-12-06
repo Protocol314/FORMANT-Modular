@@ -59,9 +59,9 @@ class FormantMonitorGuard extends AudioWorkletProcessor {
     return [{name:'ceiling', defaultValue:.6309573, minValue:.1, maxValue:.6309573, automationRate:'k-rate'}];
   }
 
-  constructor() {
+  constructor(options) {
     super();
-    this.lookahead = Math.max(1, Math.ceil(sampleRate * .005));
+    this.lookahead = options?.processorOptions?.delayFrames ?? Math.max(1, Math.ceil(sampleRate * .005));
     this.release = Math.exp(-1 / (.12 * sampleRate));
     this.left = new Float32Array(this.lookahead + 1);
     this.right = new Float32Array(this.left.length);
@@ -121,3 +121,31 @@ class FormantMonitorGuard extends AudioWorkletProcessor {
 }
 
 registerProcessor('formant-monitor-guard', FormantMonitorGuard);
+
+class FormantTrackCompensation extends AudioWorkletProcessor {
+  constructor({processorOptions:{delayFrames}}) {
+    super();
+    this.left = new Float32Array(delayFrames);
+    this.right = new Float32Array(delayFrames);
+    this.cursor = 0;
+  }
+
+  process(inputs, outputs) {
+    const inputLeft = inputs[0]?.[0], inputRight = inputs[0]?.[1];
+    const outLeft = outputs[0]?.[0], outRight = outputs[0]?.[1];
+    if (!outLeft) return true;
+    const {left,right} = this;
+    let {cursor} = this;
+    for (let i = 0; i < outLeft.length; i++) {
+      outLeft[i] = left[cursor];
+      if (outRight) outRight[i] = right[cursor];
+      left[cursor] = inputLeft?.[i] ?? 0;
+      right[cursor] = inputRight?.[i] ?? 0;
+      if (++cursor === left.length) cursor = 0;
+    }
+    this.cursor = cursor;
+    return true;
+  }
+}
+
+registerProcessor('formant-track-compensation', FormantTrackCompensation);
