@@ -174,12 +174,21 @@ def correct_stale_stamps(raw):
     blocks = list(raw)
     corrected = 0
     for index in range(2,len(raw) - 1):
-        earlier, previous, current, following = raw[index - 2:index + 2]
+        earlier, previous = blocks[index - 2:index]
+        stamp = raw[index][0]
         expected = previous[0] + previous[1]
-        if (previous[0] == earlier[0] + earlier[1] and current[0] == previous[0] and
-                previous[1] > 0 and current[1] > 0 and following[0] == expected + current[1]):
-            blocks[index] = [expected,*current[1:]]
-            corrected += 1
+        if previous[0] != earlier[0] + earlier[1] or stamp != previous[0] or previous[1] <= 0:
+            continue
+        end, following = index, expected
+        while end < len(raw) and raw[end][0] == stamp and raw[end][1] > 0:
+            following += raw[end][1]
+            end += 1
+        if end == len(raw) or raw[end][0] != following:
+            continue
+        for position in range(index,end):
+            blocks[position] = [expected,*raw[position][1:]]
+            expected += raw[position][1]
+        corrected += end - index
     return blocks, corrected
 
 

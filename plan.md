@@ -1,6 +1,6 @@
 # FORMANT Modular 확장 계획
 
-**DAW6 P0–P2를 로컬에서 검증했습니다.** 기준일은 2026-12-06입니다. 브라우저·DSP 검증 결과와 배포 이력은 [STATUS.md](docs/STATUS.md)에 기록합니다. [공개 DAW5 앱](https://formant-modular.jtech-co.workers.dev/)
+**DAW6 P0–P2를 기존 `formant-modular` 워커에 배포하고 공개 주소에서 검증했습니다.** 기준일은 2026-12-06입니다. 브라우저·DSP 검증 결과와 배포 이력은 [STATUS.md](docs/STATUS.md)에 기록합니다. [공개 DAW6 앱](https://formant-modular.jtech-co.workers.dev/)
 
 목표는 Eurorack 방식으로 만든 악기를 트랙에서 연주하고, 녹음한 노트와 오디오를 편곡해 마스터 WAV와 스템으로 내보내는 웹 DAW입니다.
 
@@ -11,7 +11,18 @@
 | [DAW3 · 녹음과 편곡](docs/milestones/DAW3-recording-editing.md) | **로컬 검증 완료** | 노트·랙 PCM 테이크, 생성형 랙 캡처, 분할·반복·페이드와 오토메이션을 구현했습니다. 템포 경계와 중간 재생, 곡 저장·복원을 검증했습니다. |
 | [DAW4 · 믹스와 스템](docs/milestones/DAW4-mix-and-stems.md) | **검증·배포 완료** | 트랙 믹서와 공유 리버브 센드·리턴, 샘플 단위 지연 보상, 마스터·드라이 스템·리턴 WAV를 검증했습니다. |
 | DAW5 · 제작 작업 흐름 | **P0·P1 검증·공개 배포 완료** | [곡 복구](docs/milestones/DAW5-song-recovery.md), [루프 녹음·편집](docs/milestones/DAW5-loop-recording-editing.md), [믹스 계측과 구간 납품](docs/milestones/DAW5-mix-delivery.md)을 검증했습니다. |
-| DAW6 · 테이크 선택과 연속 편집 | **P0–P2 로컬 검증 완료** | 트랙 내 테이크, 재생 중 편집·이력, 호환 트랙 간 클립 배치와 앞 마디의 랙·리턴 상태를 이어받는 구간 출력을 검증했습니다. [테이크 안내](docs/milestones/DAW6-in-track-takes.md) · [재생 중 편집](#daw6-p1-재생-중-편집과-이력-검증-결과) · [타임라인 배치](#daw6-p1-타임라인-배치-검증-결과) · [구간 출력](#daw6-p2-구간-출력-검증-결과) |
+| DAW6 · 테이크 선택과 연속 편집 | **P0–P2 공개 배포·검증 완료** | 트랙 내 테이크, 재생 중 편집·이력, 호환 트랙 간 클립 배치와 앞 마디의 랙·리턴 상태를 이어받는 구간 출력을 검증했습니다. [공개 배포](#daw6-공개-배포-검증) · [테이크 안내](docs/milestones/DAW6-in-track-takes.md) · [재생 중 편집](#daw6-p1-재생-중-편집과-이력-검증-결과) · [타임라인 배치](#daw6-p1-타임라인-배치-검증-결과) · [구간 출력](#daw6-p2-구간-출력-검증-결과) |
+
+## DAW6 공개 배포 검증
+
+- 2026-12-06 22:23:30 (Asia/Seoul)에 GitHub `main`의 `4550343`을 Wrangler `4.170.0`으로 기존 `formant-modular` 워커에 배포했습니다. 배포 ID는 `5cb68dfa-ab05-4acd-93d8-7bd24d030a9c`이며 버전 `03e4d5a1-71ec-4871-a902-c2554ab10172`에 트래픽 100%를 할당했습니다. [배포 소스](https://github.com/Protocol314/FORMANT-Modular/commit/4550343f106d38a38d05dab0bb626bc61983ee15) · [공개 앱](https://formant-modular.jtech-co.workers.dev/)
+- 공개 브라우저 자산 53개의 SHA-256이 스테이징과 일치했습니다. 보안 헤더 6개, 쿼리를 유지하는 HTTPS 308 전환, Orbit 원본과 내부 파일을 포함한 다섯 경로의 404를 확인했습니다.
+- [x] **테이크 선택·복구.** 음소거 Edge에서 Orbit 5–8마디의 Glass lead 노트와 Tidal bass 랙 PCM을 각각 세 번 녹음해도 4트랙이 유지됐습니다. 비교·채택, 실행 취소·다시 실행과 선택 구간의 PCM을 확인했습니다. 별도의 노트·PCM 각 한 번 녹음 시험에서는 전용 Edge를 정상 종료하고 새 프로세스로 열어 채택 선택, 곡 상태, 이력, 내장 WAV 2개의 SHA-256이 복원되는 것을 확인했습니다. [검증 스크립트](tests/integration/check-daw6-takes.py)
+- [x] **재생 중 편집.** 음소거 Edge에서 Orbit의 5–6마디를 반복 재생하며 곡·클립 이름 변경, 노트 양자화, 같은 트랙 내 5→6마디 이동과 각 작업의 실행 취소·다시 실행을 확인했습니다. 루프 4회 동안 플레이헤드와 패드 신호가 이어졌고 양자화와 이동은 바로 다음 반복의 리드 신호에 반영됐습니다. [검증 스크립트](tests/integration/check-daw6-live-editing.py)
+- [x] **클립 배치.** 음소거 Edge에서 Glass lead를 Tidal bass 6마디(9,600틱)로 옮기기 전 대상 위치가 표시됐습니다. Alt 복사는 7마디에 새 ID를 만들고 원본을 보존했습니다. 각각 실행 취소 한 번으로 복원됐고, 24마디·1,440px에서 방향키 한 번당 120틱을 이동했습니다. 오디오 트랙 사이 복사에서도 WAV SHA-256이 일치했습니다. [검증 스크립트](tests/integration/check-daw6-timeline-placement.py)
+- [x] **9–16마디 스템 ZIP.** 실제 ZIP의 마스터·드라이 4개·리턴은 모두 48 kHz 스테레오 Float32, 1,217,143프레임이었습니다. 파일의 0프레임은 전곡 오프셋 1,097,143과 정렬됐습니다. 음악 구간의 전곡 대비 최대 오차는 마스터 `5.96e−8`, 리턴 `3.73e−8`이었고, 독립 기준의 2.5초 잔향은 여섯 파일 모두 일치했습니다. 앞 마디 리턴이 첫 프레임부터 이어졌고 드라이·리턴 합산 오차는 `6.89e−8`이었습니다. [검증 스크립트](tests/integration/check-daw6-context-export.py)
+
+공개 검사를 재현하려면 위 스크립트에 `--url`과 공개 앱 주소를 넘깁니다. 스크립트는 로컬 Orbit 곡을 전용 음소거 Edge 프로필에서 열어 검사합니다. [공개 앱](https://formant-modular.jtech-co.workers.dev/)
 
 ## DAW6 P2 구간 출력 검증 결과
 

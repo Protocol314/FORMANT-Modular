@@ -192,7 +192,14 @@ def verify_substitution(page):
     print('PASS selected note and PCM replace their source only inside the interval',json.dumps(result),flush=True)
 
 
-def run(playwright, executable, profile, url, song_path):
+def managed_muted_edge(playwright, executable, profile):
+    return playwright.chromium.launch_persistent_context(
+        profile, executable_path=executable, headless=True,
+        args=['--mute-audio', '--disable-background-mode'],
+    )
+
+
+def run(playwright, executable, profile, url, song_path, open_edge=RECOVERY['muted_edge']):
     errors = []
     def page_at(context):
         page = context.new_page()
@@ -201,7 +208,7 @@ def run(playwright, executable, profile, url, song_path):
         RECOVERY['open_arrangement'](page,url)
         return page
 
-    with RECOVERY['muted_edge'](playwright,executable,profile) as context:
+    with open_edge(playwright,executable,profile) as context:
         page = page_at(context)
         RECOVERY['load_song'](page,song_path)
         initial = snapshot(page)
@@ -231,7 +238,7 @@ def run(playwright, executable, profile, url, song_path):
         assert snapshot(page) == adopted
         verify_substitution(page)
 
-    with RECOVERY['muted_edge'](playwright,executable,profile) as context:
+    with open_edge(playwright,executable,profile) as context:
         page = page_at(context)
         expect(page.locator(RECOVERY_STATUS)).to_have_attribute('data-state','restored')
         assert snapshot(page) == adopted and verify_sources(snapshot(page),pcm_passes) == hashes
@@ -243,7 +250,7 @@ def run(playwright, executable, profile, url, song_path):
         page.locator(RECOVERY['REDO']).click()
         wait_saved(page)
         assert snapshot(page) == adopted
-        print(f'PASS forced restart restored both adoptions, durable Undo/Redo, and {len(hashes)} embedded WAV hashes',flush=True)
+        print(f'PASS Edge restart restored both adoptions, durable Undo/Redo, and {len(hashes)} embedded WAV hashes',flush=True)
     assert not errors,errors
 
 
@@ -258,7 +265,7 @@ def main():
         parser.error('Expected the local Orbit of Afterglow project and Edge executable.')
     with sync_playwright() as playwright, TemporaryDirectory(prefix='formant-daw6-edge-') as profile:
         if args.url:
-            run(playwright, args.edge, Path(profile), args.url.rstrip('/') + '/', args.song)
+            run(playwright, args.edge, Path(profile), args.url.rstrip('/') + '/', args.song, managed_muted_edge)
         else:
             handler = partial(DAW2['AUDIO']['QuietServer'], directory=ROOT)
             with RECOVERY['RestartServer'](('127.0.0.1',0), handler) as server:
