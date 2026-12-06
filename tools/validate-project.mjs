@@ -20,7 +20,7 @@ const catalog = json('data/modules.json');
 const presets = json('data/presets.json');
 const schema = json('schemas/patch.schema.json');
 const moduleById = new Map(catalog.map(m => [m.id, m]));
-const sandbox = { console };
+const sandbox = { console, TextEncoder, TextDecoder };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
 const coreScripts = [
@@ -51,6 +51,7 @@ const audioScripts = [
   'js/audio/context-manager.js',
   'js/audio/registry.js',
   'js/export/wav-encoder.js',
+  'js/export/wav-zip.js',
   'js/export/recorder.js',
   'js/export/offline-renderer.js',
   'js/audio/audio-engine.js',

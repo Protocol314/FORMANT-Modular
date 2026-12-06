@@ -48,6 +48,7 @@
 | DAW4 | [믹스와 스템](milestones/DAW4-mix-and-stems.md) |
 | DAW5 · P0 | [곡 복구와 실행 취소](milestones/DAW5-song-recovery.md) |
 | DAW5 · P1 | [루프 녹음과 편집](milestones/DAW5-loop-recording-editing.md) |
+| DAW5 · P1 | [믹스 계측과 납품](milestones/DAW5-mix-delivery.md) |
 
 각 문서는 목표, 선행 조건, 작업, 변경 대상, 계약, 수락 시험, 종료 조건, 에이전트 프롬프트를 포함한다. 미구현 단계를 미리 완료 처리하지 않는다.
 
@@ -59,6 +60,7 @@
 - [ADR 009 · 편곡 믹서와 스템](adr/009-daw4-mix-and-stems.md)
 - [ADR 010 · 곡 자동 복구와 편곡 이력](adr/010-daw5-song-recovery.md)
 - [ADR 011 · 루프 테이크와 비파괴 클립 편집](adr/011-daw5-loop-takes-and-clip-editing.md)
+- [ADR 012 · 믹스 계측과 구간 납품](adr/012-daw5-mix-delivery.md)
 - [첫 단계 시작](prompts/01-start-next-milestone.md)
 - [중단된 작업 이어가기](prompts/02-continue-work.md)
 - [마일스톤 완료 검토](prompts/03-review-milestone.md)

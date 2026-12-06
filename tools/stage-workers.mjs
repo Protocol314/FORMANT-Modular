@@ -21,6 +21,7 @@ const browserFiles = [
   'js/export/offline-renderer.js',
   'js/export/recorder.js',
   'js/export/wav-encoder.js',
+  'js/export/wav-zip.js',
   'js/music/timeline.js',
   'js/music/song.js',
   'js/music/song-recovery.js',

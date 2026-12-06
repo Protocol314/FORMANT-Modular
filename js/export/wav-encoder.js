@@ -106,6 +106,35 @@
     return source;
   }
 
+  async function scanClipping(source, {signal} = {}) {
+    signal?.throwIfAborted();
+    const reader = pcmReader(source);
+    if (!Number.isSafeInteger(reader.length) || reader.length < 1 || ![1,2].includes(reader.numberOfChannels)) {
+      throw new RangeError('PCM 채널과 프레임 수를 확인하세요.');
+    }
+    const samples = new Float32Array(Math.min(reader.length, blockFrames));
+    let peak = 0, count = 0, blocks = 0;
+    for (let channel = 0; channel < reader.numberOfChannels; channel++) {
+      for (let start = 0; start < reader.length; start += samples.length) {
+        const frames = Math.min(reader.length - start, samples.length);
+        const data = frames === samples.length ? samples : samples.subarray(0, frames);
+        reader.copyFromChannel(data, channel, start);
+        for (let i = 0; i < frames; i++) {
+          const level = Math.abs(data[i]);
+          if (level > 1 && Number.isFinite(level)) {
+            peak = Math.max(peak, level);
+            count++;
+          }
+        }
+        if (++blocks % 32 === 0) {
+          await new Promise(resolve => root.setTimeout(resolve, 0));
+          signal?.throwIfAborted();
+        }
+      }
+    }
+    return {peak,count};
+  }
+
   async function encode(source, sampleRate, format = 'pcm24', {signal, onProgress} = {}) {
     const cancellation = () => signal.reason instanceof Error ? signal.reason : new DOMException('WAV 인코딩을 취소했습니다.', 'AbortError');
     if (signal?.aborted) throw cancellation();
@@ -164,5 +193,5 @@
     });
   }
 
-  root.FormantWav = Object.freeze({maxSeconds, maxWorkingBytes, blockFrames, estimate, header, encodeChunk, encode});
+  root.FormantWav = Object.freeze({maxSeconds, maxWorkingBytes, blockFrames, estimate, header, encodeChunk, scanClipping, encode});
 })(globalThis);

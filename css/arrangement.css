@@ -249,6 +249,21 @@
   color: #c1cdbf;
   font-variant-numeric: tabular-nums;
 }
+.song-mix-meter {
+  display: grid;
+  gap: 3px;
+  margin-bottom: 9px;
+  color: #dae2d8;
+  font: 11px/1.35 ui-monospace, Consolas, monospace;
+}
+.song-mix-meter-readout { display: flex; min-height: 1.35em; justify-content: space-between; gap: 4px; }
+.song-mix-meter-row { display: grid; grid-template-columns: 1em minmax(0, 1fr); align-items: center; gap: 4px; }
+.song-mix-meter meter { width: 100%; height: 6px; appearance: none; background: #172219; border-radius: 2px; }
+.song-mix-meter meter::-webkit-meter-bar { background: #172219; border: 0; border-radius: 2px; }
+.song-mix-meter meter::-webkit-meter-optimum-value { background: var(--strip-color); }
+.song-mix-meter meter::-moz-meter-bar { background: var(--strip-color); }
+.song-mix-meter[data-over=true] { --strip-color: #ff9f88; color: #ffc2b0; }
+.song-mix-meter-over { font-weight: 700; }
 .song-mix-help { padding: 0 13px 10px; font-size: 13px; color: #bac8b8; }
 .song-export-body { display: grid; gap: 12px; padding: 12px 13px; border-top: 1px solid var(--song-line); }
 .song-export-body > p { color: #bac8b8; font-size: 13px; }
@@ -265,6 +280,29 @@
 }
 .song-export-options label { display: grid; gap: 4px; color: #d4ded2; font-size: 13px; }
 .song-export-options :is(select,input) { min-width: 0; }
+.song-export-stems {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 10px 10px;
+  border: 1px solid var(--song-line);
+  border-radius: 5px;
+}
+.song-export-stems legend, .song-export-stems p { color: #bac8b8; font-size: 13px; }
+.song-export-stems > div { display: flex; flex-wrap: wrap; gap: 5px 14px; }
+.song-export-stems label { display: flex; align-items: center; gap: 5px; overflow-wrap: anywhere; }
+.song-export-warning {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 9px;
+  border: 1px solid #805244;
+  border-radius: 5px;
+  color: #ffd4c8;
+  background: #362420;
+  font-size: 13px;
+}
+#song-export-zip { justify-self: start; }
 .song-export-results { display: grid; gap: 4px; padding: 0; margin: 0; list-style: none; }
 .song-export-results:empty { display: none; }
 .song-export-results li {

@@ -76,3 +76,33 @@ test('panic clears delayed audio and non-finite inputs remain silent', () => {
   const nonfinite = new Float32Array(512).fill(Infinity);
   assert(render(processor, nonfinite, nonfinite, 128).every(channel => channel.every(value => value === 0)));
 });
+
+test('the mixer tap measures isolated stereo peaks and holds transient overload on the audio clock', () => {
+  let Meter;
+  const reports = [];
+  const clock = {
+    currentFrame:0, sampleRate:48000,
+    AudioWorkletProcessor:class { port = {postMessage:value => reports.push(Array.from(value))}; },
+    registerProcessor(name, type) { if (name === 'formant-mixer-meter') Meter = type; },
+  };
+  runInNewContext(source, clock);
+  const tap = new Meter({processorOptions:{busCount:3}});
+  function block(inputs, length) {
+    const silence = new Float32Array(length);
+    tap.process(inputs, [[silence]]);
+    assert(silence.every(sample => sample === 0));
+    clock.currentFrame += length;
+  }
+  const left = Float32Array.of(-1.75,0), right = Float32Array.of(.125,0);
+  block([[left,right],[],[Float32Array.of(-1),Float32Array.of(-.5)]], 47);
+  assert.equal(reports.length, 0);
+  block([[],[],[]], 2303);
+  assert.equal(reports.length, 0);
+  block([[],[],[]], 64);
+  assert.deepEqual(reports.at(-1), [1.75,.125,1, 0,0,0, 1,.5,0]);
+  block([[],[],[]], 2411);
+  assert.deepEqual(reports.at(-1), [0,0,1, 0,0,0, 0,0,0]);
+  clock.currentFrame = 72001;
+  block([[],[],[]], 128);
+  assert.deepEqual(reports.at(-1), [0,0,0, 0,0,0, 0,0,0]);
+});

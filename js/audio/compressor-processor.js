@@ -149,3 +149,45 @@ class FormantTrackCompensation extends AudioWorkletProcessor {
 }
 
 registerProcessor('formant-track-compensation', FormantTrackCompensation);
+
+/* One silent stereo peak tap per mixer input, reported on the audio clock. */
+class FormantMixerMeter extends AudioWorkletProcessor {
+  constructor({processorOptions:{busCount}}) {
+    super();
+    this.levels = new Float32Array(busCount * 3);
+    this.overUntil = new Float64Array(busCount);
+    this.reportInterval = Math.max(1, Math.round(sampleRate / 20));
+    this.overHold = Math.round(sampleRate * 1.5);
+    this.nextReport = currentFrame + this.reportInterval;
+  }
+
+  process(inputs, outputs) {
+    const frames = outputs[0]?.[0]?.length ?? 0;
+    const endFrame = currentFrame + frames;
+    const {levels,overUntil} = this;
+    for (let bus = 0; bus < inputs.length; bus++) {
+      const index = bus * 3;
+      const left = inputs[bus][0], right = inputs[bus][1];
+      let peakLeft = levels[index], peakRight = levels[index + 1];
+      let lastOver = overUntil[bus];
+      if (left || right) for (let i = 0; i < frames; i++) {
+        const l = Math.abs(left?.[i] ?? 0), r = Math.abs(right?.[i] ?? 0);
+        if (Number.isFinite(l) && l > peakLeft) peakLeft = l;
+        if (Number.isFinite(r) && r > peakRight) peakRight = r;
+        if (l > 1 || r > 1) lastOver = currentFrame + i + this.overHold;
+      }
+      levels[index] = peakLeft;
+      levels[index + 1] = peakRight;
+      levels[index + 2] = Number(lastOver > endFrame || peakLeft > 1 || peakRight > 1);
+      overUntil[bus] = lastOver;
+    }
+    if (endFrame >= this.nextReport) {
+      this.port.postMessage(levels);
+      levels.fill(0);
+      this.nextReport = endFrame + this.reportInterval;
+    }
+    return true;
+  }
+}
+
+registerProcessor('formant-mixer-meter', FormantMixerMeter);

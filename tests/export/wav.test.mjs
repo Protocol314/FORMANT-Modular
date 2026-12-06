@@ -90,6 +90,18 @@ test('odd-length mono PCM24 adds alignment pad outside the data chunk', async ()
   assert.deepEqual(parsed.channels, [[.5]]);
 });
 
+test('pre-encode clipping scan counts both polarities across channels and leaves full-scale and non-finite values alone', async () => {
+  const left = Float32Array.of(-1, 1, -1.5, 2, NaN);
+  const right = Float32Array.of(.5, -Infinity, -.75, 3, 0);
+  const {peak,count} = await wav.scanClipping([left,right]);
+  assert.equal(count, 3);
+  assert.equal(peak, 3);
+  await assert.rejects(wav.scanClipping({length:.5, numberOfChannels:1, copyFromChannel() {}}), {name:'RangeError'});
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(wav.scanClipping([left], {signal:controller.signal}), {name:'AbortError'});
+});
+
 test('encoder sends bounded slices without detaching source and reports cancellation', async () => {
   const length = 100000, source = new Float32Array(length).fill(.125);
   const controller = new AbortController(), progress = [];

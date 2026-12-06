@@ -100,30 +100,40 @@
             <div class="song-mix-buses">
               <fieldset class="song-mix-strip master">
                 <legend>마스터</legend>
+                <div id="song-mix-master-meter"></div>
                 <label>레벨 (dB) <input type="number" id="song-mix-master-db" min="-60" max="12" step="any" required></label>
               </fieldset>
               <fieldset class="song-mix-strip return">
                 <legend>리턴 A · 룸</legend>
+                <div id="song-mix-return-meter"></div>
                 <label class="song-mix-check"><input type="checkbox" id="song-mix-return-enabled"> 사용</label>
                 <label>레벨 (dB) <input type="number" id="song-mix-return-db" min="-60" max="12" step="any" required></label>
                 <label>감쇠 시간 (초) <input type="number" id="song-mix-return-decay" min="0.1" max="8" step="any" required></label>
               </fieldset>
             </div>
           </div>
-          <p class="song-mix-help">병렬 룸 리턴으로 보낼 신호의 비율을 센드 A에서 조절합니다. 랙·소스의 지연을 입력하면 인서트 지연과 함께 트랙 간 보상에 반영됩니다.</p>
+          <p class="song-mix-help">좌·우 샘플 피크를 dBFS로 표시합니다. 마스터는 청취 리미터 전 신호를 측정합니다. 센드 A는 룸 리턴에 보낼 신호의 비율이며, 소스 지연과 인서트 지연은 트랙 간 보상에 반영됩니다.</p>
           <p class="song-status" id="song-mix-status" role="status"></p>
         </details>
         <details class="song-section song-map song-export" id="song-export">
           <summary>WAV · 스템 내보내기</summary>
           <div class="song-export-body">
-            <p>모든 파일은 1마디 시작에서 출발하며 잔향을 포함한 길이가 같습니다. 스템에는 트랙 믹서 설정이 반영됩니다.</p>
+            <p>마스터와 스템은 선택한 구간의 시작을 공유하며 잔향을 포함한 길이가 같습니다.</p>
             <fieldset class="song-export-options" id="song-export-options" aria-label="WAV 내보내기 설정">
               <label>내보낼 파일
                 <select id="song-export-mode">
                   <option value="master">마스터 WAV</option>
-                  <option value="stems">마스터 + 트랙 · 리턴 스템</option>
+                  <option value="stems">마스터 + 선택 스템</option>
                 </select>
               </label>
+              <label>구간
+                <select id="song-export-range">
+                  <option value="song">곡 전체</option>
+                  <option value="bars">마디 범위</option>
+                </select>
+              </label>
+              <label data-export-bar hidden>시작 마디 <input type="number" id="song-export-first-bar" min="1" step="1" value="1"></label>
+              <label data-export-bar hidden>끝 마디 (포함) <input type="number" id="song-export-last-bar" min="1" step="1" value="32"></label>
               <label>샘플 레이트
                 <select id="song-export-rate">
                   <option value="44100">44.1 kHz</option>
@@ -139,12 +149,22 @@
                 </select>
               </label>
               <label>잔향 (초) <input type="number" id="song-export-tail" min="0" max="30" step="any" value="2" required></label>
+              <fieldset class="song-export-stems" id="song-export-stems" hidden>
+                <legend>트랙 스템</legend>
+                <div id="song-export-tracks"></div>
+                <p>리턴 A를 사용하면 리턴 스템도 저장합니다.</p>
+              </fieldset>
             </fieldset>
             <div class="song-controls">
               <button type="button" class="button primary compact" id="song-export-start">WAV 만들기</button>
               <button type="button" class="button secondary compact" id="song-export-cancel" hidden>취소</button>
             </div>
             <p class="song-status" id="song-export-status" role="status"></p>
+            <div class="song-export-warning" id="song-export-warning" hidden>
+              <p id="song-export-warning-message" role="alert"></p>
+              <button type="button" class="button secondary compact" id="song-export-continue" aria-describedby="song-export-warning-message">클리핑 허용하고 계속</button>
+            </div>
+            <button type="button" class="button primary compact" id="song-export-zip" hidden>마스터 · 스템 ZIP 저장</button>
             <ul class="song-export-results" id="song-export-results" aria-label="준비된 WAV 파일"></ul>
           </div>
         </details>
@@ -268,7 +288,16 @@
     let recording = null, exportJob = null;
     const exportStart = $('#song-export-start'), exportCancel = $('#song-export-cancel');
     const exportOptions = $('#song-export-options'), exportResults = $('#song-export-results');
+    const exportWarning = $('#song-export-warning'), exportContinue = $('#song-export-continue');
+    const exportZip = $('#song-export-zip'), exportTracks = $('#song-export-tracks');
+    let exportArchive = null;
     const pressedNotes = new Map();
+    const mixerPanel = $('#song-mixer');
+    const masterMeter = peakMeter($('#song-mix-master-meter'), '마스터');
+    const returnMeter = peakMeter($('#song-mix-return-meter'), '리턴 A');
+    const trackMeters = new Map();
+    let lastMeterPaint = -Infinity;
+    mixerPanel.addEventListener('toggle', () => updateMixMeters());
     let audio;
     audio = root.FormantSongAudio.create({onStateChange: state => {
       if (!audio) return;
@@ -488,12 +517,14 @@
       if ((!active && !countIn) || host.hidden) {
         root.cancelAnimationFrame(frame);
         frame = 0;
+        updateMixMeters();
       } else if (!frame) frame = root.requestAnimationFrame(updatePlayhead);
     }
 
-    function updatePlayhead() {
+    function updatePlayhead(timestamp) {
       frame = 0;
       updateTransport();
+      updateMixMeters(timestamp);
     }
 
     async function seek(tick) {
@@ -976,18 +1007,72 @@
 
     function safeName(name) { return name.replace(/[^\w가-힣.-]+/g, '-').slice(0, 100) || 'formant'; }
 
+    function peakMeter(view, label) {
+      view.className = 'song-mix-meter';
+      view.dataset.songMixMeter = '';
+      const value = element('span', '−∞ dBFS', 'song-mix-meter-value');
+      const overload = element('span', '과입력', 'song-mix-meter-over');
+      overload.hidden = true;
+      const readout = element('div', undefined, 'song-mix-meter-readout');
+      readout.append(value, overload);
+      view.append(readout);
+      const gauges = ['L','R'].map(side => {
+        const row = element('div', undefined, 'song-mix-meter-row');
+        const sideLabel = element('span', side);
+        sideLabel.setAttribute('aria-hidden', 'true');
+        const gauge = element('meter');
+        Object.assign(gauge, {min:-60, max:0, value:-60});
+        gauge.setAttribute('aria-label', label + ' ' + side + ' 피크 (dBFS)');
+        row.append(sideLabel, gauge);
+        view.append(row);
+        return gauge;
+      });
+      const db = sample => sample > 0 ? 20 * Math.log10(sample) : -Infinity;
+      function paint({left = 0, right = 0, peak = 0, over = false} = {}) {
+        view.dataset.peak = String(peak);
+        view.dataset.over = String(over);
+        gauges[0].value = Math.max(-60, Math.min(0, db(left)));
+        gauges[1].value = Math.max(-60, Math.min(0, db(right)));
+        const display = peak ? db(peak).toFixed(1) + ' dBFS' : '−∞ dBFS';
+        if (value.textContent !== display) value.textContent = display;
+        overload.hidden = !over;
+      }
+      paint();
+      return paint;
+    }
+
+    function updateMixMeters(timestamp) {
+      if (!mixerPanel.open || host.hidden) return;
+      if (timestamp !== undefined) {
+        if (timestamp - lastMeterPaint < 50) return;
+        lastMeterPaint = timestamp;
+      }
+      const levels = audio.measureMixer();
+      masterMeter(levels?.master);
+      returnMeter(levels?.returnA);
+      if (levels) {
+        for (const track of levels.tracks) trackMeters.get(track.id)?.(track);
+      } else {
+        for (const paint of trackMeters.values()) paint();
+      }
+    }
+
     function renderMixer() {
       const channels = $('#song-mix-channels');
       const focused = channels.contains(root.document.activeElement) ? root.document.activeElement : null;
       const focusedTrack = focused?.closest('[data-song-mix-track]')?.dataset.songMixTrack;
       const {song} = compiled;
       const info = root.FormantSongAudio.compiledLatencyInfo(compiled, 48000);
+      trackMeters.clear();
       const strips = song.tracks.map(track => {
         const strip = element('fieldset', undefined, 'song-mix-strip ' + track.type);
         const legend = element('legend', track.name);
         legend.title = track.name;
         strip.dataset.songMixTrack = track.id;
         strip.append(legend, element('small', track.type === 'rack' ? '랙' : '오디오'));
+        const meter = element('div');
+        trackMeters.set(track.id, peakMeter(meter, track.name));
+        strip.append(meter);
         const change = (field, value) => edit(draft => { findTrack(draft, track.id).mix[field] = value; }, {mixOnly:true});
         const toggles = element('div', undefined, 'song-mix-toggles');
         for (const [field, label] of [['mute','뮤트'], ['solo','솔로'], ['limiter','리미터']]) {
@@ -1039,13 +1124,68 @@
       $('#song-mix-return-enabled').checked = song.mix.returnA.enabled;
       setValue('#song-mix-return-db', song.mix.returnA.gainDb);
       setValue('#song-mix-return-decay', song.mix.returnA.decaySeconds);
+      updateMixMeters();
+    }
+
+    function renderExportOptions() {
+      const byBar = $('#song-export-range').value === 'bars';
+      for (const label of exportOptions.querySelectorAll('[data-export-bar]')) {
+        label.hidden = !byBar;
+        const input = label.firstElementChild;
+        input.disabled = !byBar;
+        input.max = compiled.song.bars;
+        if (input.valueAsNumber > compiled.song.bars) input.value = compiled.song.bars;
+      }
+      const stems = $('#song-export-stems');
+      stems.hidden = stems.disabled = $('#song-export-mode').value !== 'stems';
+      const prior = new Map(Array.from(exportTracks.children, label => [label.firstElementChild.dataset.exportTrack, label]));
+      const labels = compiled.song.tracks.map(track => {
+        const existing = prior.get(track.id);
+        if (existing?.lastChild.textContent === track.name) return existing;
+        const label = element('label');
+        const input = element('input');
+        input.type = 'checkbox';
+        input.checked = existing?.firstElementChild.checked ?? true;
+        input.dataset.exportTrack = track.id;
+        label.append(input, element('span', track.name));
+        return label;
+      });
+      if (labels.length !== prior.size || labels.some((label, index) => exportTracks.children[index] !== label)) {
+        exportTracks.replaceChildren(...labels);
+      }
     }
 
     function invalidateExport(message = '') {
       exportJob?.abort();
       exportCancel.disabled = Boolean(exportJob);
+      exportArchive = null;
+      exportZip.hidden = true;
       exportResults.replaceChildren();
       report(message, false, '#song-export-status');
+    }
+
+    function confirmClipping(file, {peak,count}, signal) {
+      signal.throwIfAborted();
+      const level = (20 * Math.log10(peak)).toFixed(2);
+      exportWarning.dataset.peak = peak;
+      exportWarning.dataset.clippedSamples = count;
+      exportWarning.hidden = false;
+      $('#song-export-warning-message').textContent =
+        file.label + ' · 클리핑 경고 · 피크 +' + level + ' dBFS · ' + count.toLocaleString('ko-KR') +
+        '개 샘플이 범위를 초과했습니다. 이대로 계속하면 정수 WAV에서 잘립니다.';
+      exportContinue.focus();
+      return new Promise((resolve,reject) => {
+        function abort() {
+          exportContinue.removeEventListener('click', approve);
+          reject(signal.reason);
+        }
+        function approve() {
+          signal.removeEventListener('abort', abort);
+          resolve();
+        }
+        signal.addEventListener('abort', abort, {once:true});
+        exportContinue.addEventListener('click', approve, {once:true});
+      }).finally(() => { exportWarning.hidden = true; });
     }
 
     async function exportWav() {
@@ -1057,39 +1197,69 @@
       exportOptions.disabled = true;
       updateTransport();
       try {
-        const {song, lengthTicks, tickToSeconds} = compiled;
+        const {song, barStarts, tickToSeconds} = compiled;
         const tailSeconds = number('#song-export-tail');
         if (!Number.isFinite(tailSeconds) || tailSeconds < 0 || tailSeconds > 30) throw new Error('잔향 시간은 0~30초 사이로 지정하세요.');
+        const byBar = $('#song-export-range').value === 'bars';
+        const first = byBar ? number('#song-export-first-bar') : 1;
+        const last = byBar ? number('#song-export-last-bar') : song.bars;
+        if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last > song.bars || first > last) {
+          throw new Error('시작과 끝 마디를 곡 범위 안에서 순서대로 지정하세요.');
+        }
+        const startTick = barStarts[first - 1], endTick = barStarts[last];
         const sampleRate = Number($('#song-export-rate').value), format = $('#song-export-format').value;
+        const filename = safeName(song.name) + (byBar ? '-bars-' + first + '-' + last : '');
+        const stems = $('#song-export-mode').value === 'stems';
         const files = [{key:'master',output:'master',label:'마스터',suffix:'master'}];
-        if ($('#song-export-mode').value === 'stems') {
-          files.push(...song.tracks.map((track, index) => ({
-            key:track.id, output:{trackId:track.id}, label:track.name,
-            suffix:'track-' + String(index + 1).padStart(2, '0') + '-' + safeName(track.name),
-          })));
+        if (stems) {
+          const selected = new Set(Array.from(exportTracks.querySelectorAll('input:checked'), input => input.dataset.exportTrack));
+          for (const [index,track] of song.tracks.entries()) {
+            if (!selected.has(track.id)) continue;
+            files.push({key:track.id, output:{trackId:track.id}, label:track.name,
+              suffix:'track-' + String(index + 1).padStart(2, '0') + '-' + safeName(track.name)});
+          }
           if (song.mix.returnA.enabled) files.push({key:'returnA',output:'returnA',label:'리턴 A · 룸',suffix:'return-a'});
         }
-        const frames = Math.round(tickToSeconds(lengthTicks) * sampleRate) + Math.round(tailSeconds * sampleRate);
+        const frames = Math.round(tickToSeconds(endTick) * sampleRate) - Math.round(tickToSeconds(startTick) * sampleRate) +
+          Math.round(tailSeconds * sampleRate);
         if (root.FormantWav.estimate(frames, sampleRate, format).outputBytes * files.length > stemSetMaxBytes) {
-          throw new Error('WAV 세트가 256 MiB를 초과합니다. 샘플 레이트나 비트 깊이를 낮추거나 마스터 WAV만 선택하세요.');
+          throw new Error('WAV 세트가 256 MiB를 초과합니다. 구간, 트랙 수, 샘플 레이트 또는 비트 깊이를 줄이세요.');
         }
         const ready = [];
         for (const [index, file] of files.entries()) {
           report(`WAV 렌더링 중 (${index + 1}/${files.length}) · ${file.label}`, false, '#song-export-status');
-          const pcm = await audio.render(song, {sampleRate, tailSeconds, output:file.output});
+          const pcm = await audio.render(song, {startTick, endTick, sampleRate, tailSeconds, output:file.output});
           job.signal.throwIfAborted();
+          if (format !== 'float32') {
+            const clipping = await root.FormantWav.scanClipping(pcm, {signal:job.signal});
+            if (clipping.count) {
+              report('클리핑 확인 대기 중', false, '#song-export-status');
+              await confirmClipping(file, clipping, job.signal);
+            }
+          }
+          job.signal.throwIfAborted();
+          report(`WAV 인코딩 중 (${index + 1}/${files.length}) · ${file.label}`, false, '#song-export-status');
           const blob = await root.FormantWav.encode(pcm, sampleRate, format, {signal:job.signal});
           job.signal.throwIfAborted();
-          const name = safeName(song.name) + '-' + file.suffix + '.wav';
+          ready.push({...file, name:filename + '-' + file.suffix + '.wav', blob});
+        }
+        if (stems) {
+          report('마스터와 스템을 ZIP으로 묶는 중…', false, '#song-export-status');
+          const blob = await root.FormantWavZip.create(ready, {signal:job.signal});
+          job.signal.throwIfAborted();
+          exportArchive = {blob, name:filename + '-stems.zip'};
+          exportZip.hidden = false;
+        }
+        const rows = ready.map(({key,output,label,name,blob}) => {
           const item = element('li');
           const save = button('저장', () => download(blob, name, 'audio/wav'));
-          save.dataset.songExportOutput = file.key;
-          save.dataset.songExportKind = typeof file.output === 'object' ? 'track' : file.output;
-          save.setAttribute('aria-label', file.label + ' WAV 저장');
+          save.dataset.songExportOutput = key;
+          save.dataset.songExportKind = typeof output === 'object' ? 'track' : output;
+          save.setAttribute('aria-label', label + ' WAV 저장');
           item.append(element('span', name), save);
-          ready.push(item);
-        }
-        exportResults.replaceChildren(...ready);
+          return item;
+        });
+        exportResults.replaceChildren(...rows);
         report(`WAV ${files.length}개를 만들었습니다.`, false, '#song-export-status');
       } catch (error) {
         if (!job.signal.aborted) report(error.message || String(error), true, '#song-export-status');
@@ -1117,6 +1287,9 @@
       setValue('#song-loop-end', next.song.bars);
       setValue('#song-map-bar', 1);
       $('#song-loop-enabled').checked = false;
+      setValue('#song-export-first-bar', 1);
+      setValue('#song-export-last-bar', next.song.bars);
+      exportTracks.replaceChildren();
       replaceSong(next, Boolean(saved && !sameSong(next.song, model.create())));
       if (!saved) {
         queueRecovery();
@@ -1141,6 +1314,7 @@
       renderAutomation();
       renderPiano();
       renderMixer();
+      renderExportOptions();
       updateTransport();
     }
 
@@ -1679,9 +1853,15 @@
       const value = input.type === 'checkbox' ? input.checked : input.valueAsNumber;
       if (!edit(draft => setMix(draft.mix, value), {mixOnly:true})) renderMixer();
     });
-    on('#song-export-options', 'change', () => invalidateExport());
+    on('#song-export-options', 'change', () => {
+      invalidateExport();
+      renderExportOptions();
+    });
     click('#song-export-start', () => void exportWav());
     click('#song-export-cancel', () => invalidateExport('WAV 내보내기를 취소했습니다.'));
+    click('#song-export-zip', () => {
+      if (exportArchive) download(exportArchive.blob, exportArchive.name, 'application/zip');
+    });
     click('#song-add-rack', () => addTrack('rack'));
     click('#song-add-audio', () => addTrack('audio'));
     click('#song-play', () => void play());

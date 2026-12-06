@@ -11,6 +11,7 @@
   const rackAudio = () => root.FormantAudio.rack;
   const hasNoteInput = plan => plan.nodes.some(node => node.moduleId === 'note-input' && plan.activeNodeIds.includes(node.id));
   const dbToGain = db => 10 ** (db / 20);
+  const silentLevel = Object.freeze({left:0, right:0, peak:0, over:false});
 
   function trackLatency(compiled, sampleRate, recordTrackId) {
     let maxFrames = 0;
@@ -36,7 +37,7 @@
     const {native} = session;
     const {mix} = compiled.song;
     const nodes = [], worklets = [], channels = new Map();
-    let effect, wet, usedReturn = false;
+    let effect, wet, levels, usedReturn = false;
 
     function gain(stereo = false) {
       const node = native.createGain();
@@ -81,6 +82,31 @@
       }
     }
 
+    function tapLevels() {
+      const sources = [master, wet, ...Array.from(channels.values(), channel => channel.fader)];
+      const tap = session.tone.createAudioWorkletNode('formant-mixer-meter', {
+        numberOfInputs:sources.length, numberOfOutputs:1, outputChannelCount:[1],
+        channelCount:2, channelCountMode:'explicit', channelInterpretation:'discrete',
+        processorOptions:{busCount:sources.length},
+      });
+      nodes.push(tap);
+      worklets.push(tap);
+      tap.port.onmessage = ({data}) => { levels = data; };
+      for (const [index, source] of sources.entries()) source?.connect(tap, 0, index);
+      tap.connect(native.destination);
+    }
+
+    function level(bus) {
+      if (!levels) return silentLevel;
+      const left = levels[bus * 3], right = levels[bus * 3 + 1];
+      return {left,right,peak:Math.max(left, right),over:Boolean(levels[bus * 3 + 2])};
+    }
+
+    function measure() {
+      return {master:level(0),returnA:level(1),
+        tracks:Array.from(channels.keys(), (id, index) => ({id, ...level(index + 2)}))};
+    }
+
     try {
       master.connect(destination);
       let sendBus;
@@ -117,8 +143,9 @@
         if (send) fader.connect(send).connect(sendBus);
         channels.set(track.id, {input,fader,panner,send});
       }
+      if (!offline) tapLevels();
       update(compiled);
-      return {channels, update, dispose,
+      return {channels, update, dispose, measure,
         tailFrames:() => usedReturn ? Math.round(mix.returnA.decaySeconds * native.sampleRate) : 0};
     } catch (error) {
       dispose();
@@ -897,6 +924,7 @@
       play, pause, resume, stop, seek, position, render, dispose, note, finishNotes, captureRack, startAudioTake, finishAudioTake, recordLoop,
       applyCompiledMix, applyMix: song => applyCompiledMix(root.FormantSong.compile(song)),
       measureOutput: () => meter?.measure() ?? {peak:0,rms:0,sampleRate:null},
+      measureMixer: () => current && session.native.state === 'running' ? current.mixer.measure() : null,
     });
   }
 
