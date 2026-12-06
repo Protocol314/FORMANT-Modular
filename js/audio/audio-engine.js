@@ -71,10 +71,10 @@
     return channelAdapter;
   }
 
-  function buildGraph(plan, session, destination, {offline = false, notes, assets, exportPlan, parameters} = {}) {
+  function buildGraph(plan, session, destination, {offline = false, notes, assets, exportPlan, parameters, arrangement = false} = {}) {
     const {native, tone} = session;
     const fader = stereoGain(native);
-    fader.gain.value = offline ? 1 : 0;
+    fader.gain.value = offline || arrangement ? 1 : 0;
     const built = new Map(), channelAdapters = [], controlsBySource = new Map(), controlBridges = [];
     const included = includedNodes(plan);
     const nodesById = new Map(plan.nodes.map(node => [node.id, node]));
@@ -222,7 +222,7 @@
       eventLog: () => recording?.snapshot() ?? null,
       start(time) {
         originFrame = Math.ceil(time * native.sampleRate);
-        if (!offline) recording = timeline.capture(plan, native.sampleRate, originFrame);
+        if (!offline && !arrangement) recording = timeline.capture(plan, native.sampleRate, originFrame);
         for (const {adapter} of built.values()) adapter.start?.(time);
         if (exportPlan) {
           const end = exportPlan.compositionFrames / native.sampleRate;
@@ -234,7 +234,7 @@
           const final = (exportPlan.frames - 1) / native.sampleRate;
           fadeAt(0, Math.max(0, final - .015), Math.min(.015, final));
         }
-        if (!offline) fadeAt(1, time, FADE_SECONDS);
+        if (!offline && !arrangement) fadeAt(1, time, FADE_SECONDS);
       },
       stop(time) {
         for (const {adapter} of built.values()) adapter.stop?.(time);
@@ -692,6 +692,20 @@
 
   root.FormantAudio = Object.freeze({
     createEngine,
+    rack:Object.freeze({
+      async prepare(plan, session) {
+        assertPlan(plan);
+        const included = includedNodes(plan);
+        const [loaded] = await Promise.all([
+          registry.loadAssets(plan, included, session.native.sampleRate),
+          registry.prepare(session, plan, included),
+        ]);
+        return loaded;
+      },
+      build: (plan, session, destination, options) => buildGraph(plan, session, destination, {...options, arrangement:true}),
+      prepareMonitor: ({native}) => root.FormantMixPreparation.loadDynamics(native),
+      monitor: session => createMeter(session, 0),
+    }),
     unsupported: registry.unsupported,
     missingAssets: plan => registry.missingAssets(plan, includedNodes(plan)),
     supportedModules: registry.supportedModules,

@@ -306,6 +306,6 @@
   }
 
   root.FormantAssets = Object.freeze({supported, available:asset => known.has(hashOf(asset)),
-    inspect:asset => known.get(hashOf(asset)) ?? null, load, hydrate, ingest, remove,
+    inspect:asset => known.get(hashOf(asset)) ?? null, load, hydrate, ingest, remove, audioHeader, hashBytes,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }});
 })(window);

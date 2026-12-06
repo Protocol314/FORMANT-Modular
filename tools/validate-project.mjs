@@ -60,6 +60,7 @@ const audioScripts = [
   'js/audio/analyser-ui.js',
   'js/audio/audio-ui.js',
 ];
+const arrangementScripts = ['js/music/song.js','js/music/song-audio.js','js/music/arrangement-ui.js'];
 let passed = 0;
 const failures = [];
 function test(name, fn) {
@@ -406,7 +407,7 @@ test('index entry loads only existing local classic JS/CSS in dependency order',
   const html = read('index.html');
   assert.match(html, /<html\s+[^>]*lang=["']ko["']/i);
   const scripts = [...html.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi)].map(m => localAsset(m[1]));
-  assert.deepEqual(scripts, [...coreScripts, ...audioScripts, 'js/app.js']);
+  assert.deepEqual(scripts, [...coreScripts, ...audioScripts, ...arrangementScripts, 'js/app.js']);
   for (const tag of html.matchAll(/<script\b[^>]*>/gi)) assert.doesNotMatch(tag[0], /type=["']module["']/i, 'M0 must still work as file:// classic scripts');
   const styles = [...html.matchAll(/<link\b[^>]*>/gi)].filter(m => /rel=["']stylesheet["']/i.test(m[0]));
   assert.ok(styles.length > 0);
@@ -415,7 +416,7 @@ test('index entry loads only existing local classic JS/CSS in dependency order',
   }
 });
 test('all shipped UI scripts parse and contain no remote module imports', () => {
-  for (const file of [...coreScripts, ...audioScripts, 'js/audio/compressor-processor.js', 'js/audio/parameter-processor.js',
+  for (const file of [...coreScripts, ...audioScripts, ...arrangementScripts, 'js/audio/compressor-processor.js', 'js/audio/parameter-processor.js',
     'js/audio/control-worklet.js', 'js/audio/pcm-tap.js', 'js/export/wav-worker.js', 'js/app.js']) {
     const code = read(file); new vm.Script(code, { filename: file });
     assert.doesNotMatch(code, /\b(?:import|require)\s*\(\s*['"](?:https?:)?\/\//i);

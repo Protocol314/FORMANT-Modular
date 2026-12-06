@@ -4,10 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
-  <meta name="description" content="FORMANT Modular — 프리셋부터 시작하는 모듈러 신디사이저. 72개 모듈, 패치 편집, 실시간 녹음과 WAV 저장.">
+  <meta name="description" content="FORMANT Modular — Eurorack 랙과 피아노롤, 노트·오디오 클립으로 곡을 만드는 웹 DAW.">
   <title>FORMANT · Modular Sound Studio</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Cpath d='M3 22V12M10 29V5M17 25V9M24 31V3M31 21V13' stroke='%23ff9b57' stroke-width='3'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="css/styles.css">
+  <link rel="stylesheet" href="css/arrangement.css">
   <script defer src="js/modules-data.js"></script>
   <script defer src="js/presets-data.js"></script>
   <script defer src="js/patch-schema-data.js"></script>
@@ -37,6 +38,9 @@
   <script defer src="js/export/export-ui.js"></script>
   <script defer src="js/audio/analyser-ui.js"></script>
   <script defer src="js/audio/audio-ui.js"></script>
+  <script defer src="js/music/song.js"></script>
+  <script defer src="js/music/song-audio.js"></script>
+  <script defer src="js/music/arrangement-ui.js"></script>
   <script defer src="js/app.js"></script>
 </head>
 <body>
@@ -49,9 +53,10 @@
     <nav class="primary-nav" aria-label="작업 화면">
       <button class="nav-item active" data-view="library" aria-current="page"><span class="nav-icon" data-icon="grid"></span>프리셋</button>
       <button class="nav-item" data-view="studio"><span class="nav-icon" data-icon="sliders"></span>스튜디오</button>
+      <button class="nav-item" data-view="arrangement"><span class="nav-icon" data-icon="layers"></span>편곡</button>
       <button class="nav-item" data-view="modules"><span class="nav-icon" data-icon="module"></span>모듈 <span class="small-count">72</span></button>
     </nav>
-    <div class="header-end"><span class="prototype-label">M7 BETA</span><button class="icon-button" id="help-button" aria-label="사용 안내" title="사용 안내"><span data-icon="help"></span></button></div>
+    <div class="header-end"><span class="prototype-label">DAW2</span><button class="icon-button" id="help-button" aria-label="사용 안내" title="사용 안내"><span data-icon="help"></span></button></div>
   </header>
   <main id="main-content" tabindex="-1">
     <section id="view-library" class="view active" aria-label="프리셋 라이브러리">
@@ -75,7 +80,7 @@
       </div>
     </section>
     <section id="view-studio" class="view" aria-label="패치 스튜디오" hidden>
-      <div class="studio-topbar"><div class="patch-heading"><span class="eyebrow">CURRENT PATCH</span><h1 id="patch-name" tabindex="-1">패치를 선택하세요</h1></div><div class="studio-file-actions"><button class="button secondary compact" id="new-patch"><span data-icon="plus"></span>새 패치</button><button class="button secondary compact" id="import-patch"><span data-icon="upload"></span>불러오기</button><button class="button secondary compact" id="export-patch"><span data-icon="download"></span>패치 저장</button></div></div>
+      <div class="studio-topbar"><div class="patch-heading"><span class="eyebrow" id="studio-patch-context">CURRENT PATCH</span><h1 id="patch-name" tabindex="-1">패치를 선택하세요</h1></div><div class="studio-file-actions"><button class="button primary compact" id="song-rack-return" data-view="arrangement" hidden>랙 적용하고 편곡으로</button><button class="button secondary compact" id="new-patch"><span data-icon="plus"></span>새 패치</button><button class="button secondary compact" id="import-patch"><span data-icon="upload"></span>불러오기</button><button class="button secondary compact" id="export-patch"><span data-icon="download"></span>패치 저장</button></div></div>
       <div class="studio-layout">
         <aside class="performance-panel">
           <div class="panel-heading"><span class="eyebrow">PERFORM</span><h2>느낌을 조절하세요.</h2></div>
@@ -107,6 +112,7 @@
         <aside id="inspector" class="inspector" aria-label="선택한 모듈 속성"></aside>
       </div>
     </section>
+    <section id="view-arrangement" class="view" aria-label="편곡" hidden></section>
     <section id="view-modules" class="view" aria-label="모듈 카탈로그" hidden><div class="modules-page"><div class="modules-heading"><div><span class="eyebrow orange">THE BUILDING BLOCKS</span><h1>72개의 모듈, 무한한 연결.</h1><p>각 모듈의 역할을 읽고, 패치에 하나씩 더해보세요.</p></div><button class="button secondary" data-view="studio"><span data-icon="sliders"></span>스튜디오로</button></div><div class="module-filterbar"><label class="search-field"><span data-icon="search"></span><input id="module-search" type="search" placeholder="모듈 이름이나 기능 검색" aria-label="모듈 검색"></label><div id="module-category-tabs" class="category-chips"></div></div><p id="module-count" class="muted"></p><div id="module-grid" class="module-grid"></div></div></section>
   </main>
   <aside id="now-playing" class="now-playing" aria-label="라이브 플레이어" hidden>

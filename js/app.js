@@ -51,6 +51,7 @@
   let idCounter = 0;
   const uid = prefix => prefix + '-' + Date.now().toString(36) + '-' + (++idCounter).toString(36);
   const state = { view: 'library', genre: 'all', collection: 'all', presetSearch: '', difficulty: 'all', moduleSearch: '', moduleCategory: 'all', favorites: new Set(favoriteIds), patch: null, revision: 0, selected: null, selectedEdge: null, pendingPort: null, zoom: .8, undo: [], redo: [], transaction: null };
+  let arrangement, trackEdit;
   const storedPatch = readStorage(PATCH_STORAGE_KEY, null);
   const restored = storedPatch && core.compilePatch(storedPatch);
   state.patch = restored?.patch ?? core.compilePatch(presets[0]?.patch ?? emptyPatch()).patch ?? emptyPatch();
@@ -86,8 +87,9 @@
   });
   function emptyPatch() { return { schemaVersion: core.VERSION, id: 'patch-' + Date.now(), name: 'Untitled Patch', presetId: null, bpm: 80, key: 'C minor', seed: 3201, nodes: [], connections: [], macros: [] }; }
   function save() {
-    try { localStorage.setItem(PATCH_STORAGE_KEY, JSON.stringify(state.patch)); localStorage.setItem('formant:favorites:v1', JSON.stringify([...state.favorites])); storageAvailable = true; } catch (_) { storageAvailable = false; }
-    $('#save-state').textContent = storageAvailable ? '이 브라우저에 자동 저장됨' : '자동 저장 불가 · 패치 저장으로 보관';
+    try { localStorage.setItem(PATCH_STORAGE_KEY, JSON.stringify(trackEdit?.standalone.patch ?? state.patch)); localStorage.setItem('formant:favorites:v1', JSON.stringify([...state.favorites])); storageAvailable = true; } catch (_) { storageAvailable = false; }
+    $('#save-state').textContent = trackEdit ? '편곡으로 돌아갈 때 트랙 랙에 적용됩니다.'
+      : storageAvailable ? '이 브라우저에 자동 저장됨' : '자동 저장 불가 · 패치 저장으로 보관';
   }
   let toastTimer;
   function toast(message, error) { const el = $('#toast'); el.textContent = message; el.classList.toggle('error', !!error); el.classList.add('visible'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('visible'), error ? 5500 : 3200); }
@@ -124,7 +126,63 @@
   }
   function renderHistory() { $('#undo').disabled = !state.undo.length; $('#redo').disabled = !state.redo.length; }
   function currentPreset() { return presetById.get(state.patch.presetId); }
-  function setView(view) { if(view!=='studio')playback?.releaseNotes();state.view = view; ['library', 'studio', 'modules'].forEach(v => { const section = $('#view-' + v); section.hidden = v !== view; section.classList.toggle('active', v === view); }); $$('.primary-nav [data-view]').forEach(b => { b.classList.toggle('active', b.dataset.view === view); if (b.dataset.view === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }); if (view === 'studio') { renderStudio(); requestAnimationFrame(drawCables); } else if (view === 'modules') renderModules(); playback?.syncPlayer(); window.scrollTo({ top: 0, behavior: 'instant' }); }
+  function openTrackRack(patch, commit, trackName) {
+    const prepared = core.compilePatch(patch, state.revision + 1);
+    if (!prepared.valid) return toast(prepared.errors[0], true);
+    const {patch:standalonePatch, undo, redo, zoom, selected, selectedEdge} = state;
+    trackEdit = {
+      standalone:{patch:standalonePatch, undo, redo, zoom, selected, selectedEdge},
+      commit, initial:JSON.stringify(prepared.patch),
+    };
+    void playback?.stop();
+    state.undo = [];
+    state.redo = [];
+    state.zoom = .8;
+    installPatch(prepared);
+    $('#song-rack-return').hidden = false;
+    $('#studio-patch-context').textContent = (trackName || '트랙') + ' · 트랙 랙';
+    setView('studio');
+    $('#patch-name').focus({preventScroll:true});
+  }
+  function closeTrackRack() {
+    if (JSON.stringify(state.patch) !== trackEdit.initial && trackEdit.commit(clone(state.patch)) === false) {
+      toast('트랙 랙을 적용할 수 없습니다. 패치를 저장하거나 변경을 확인하세요.', true);
+      return false;
+    }
+    void playback?.stop();
+    Object.assign(state, trackEdit.standalone, {pendingPort:null, transaction:null});
+    state.revision++;
+    trackEdit = null;
+    $('#song-rack-return').hidden = true;
+    $('#studio-patch-context').textContent = 'CURRENT PATCH';
+    save();
+    return true;
+  }
+  function setView(view) {
+    if (trackEdit && view !== 'studio' && view !== 'modules' && !closeTrackRack()) return false;
+    if (view !== 'studio') playback?.releaseNotes();
+    if (state.view === 'arrangement' && view !== 'arrangement') void arrangement?.close();
+    state.view = view;
+    for (const name of ['library','studio','arrangement','modules']) {
+      const section = $('#view-' + name);
+      section.hidden = name !== view;
+      section.classList.toggle('active', name === view);
+    }
+    for (const button of $$('.primary-nav [data-view]')) {
+      const active = button.dataset.view === view;
+      button.classList.toggle('active', active);
+      if (active) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    }
+    if (view === 'studio') {
+      renderStudio();
+      requestAnimationFrame(drawCables);
+    } else if (view === 'arrangement') arrangement?.open();
+    else if (view === 'modules') renderModules();
+    playback?.syncPlayer();
+    window.scrollTo({top:0, behavior:'instant'});
+    return true;
+  }
   function safeColor(value, fallback) { return /^#[0-9a-f]{3,8}$/i.test(value || '') ? value : fallback || '#84a988'; }
   function art(preset, variant) {
     const index = Math.max(0, presets.indexOf(preset));
@@ -725,8 +783,9 @@
   document.addEventListener('click',event=>{const el=event.target.closest('button,[data-edge],[data-rack-cable]');if(!el)return;
     if(el.dataset.view){
       const fromView = el.closest('.view,#now-playing');
-      setView(el.dataset.view);
-      if (fromView) $({library:'#preset-search', studio:'#patch-name', modules:'#module-search'}[state.view]).focus();
+      if (setView(el.dataset.view) && fromView) {
+        $({library:'#preset-search', studio:'#patch-name', arrangement:'#song-name', modules:'#module-search'}[state.view])?.focus();
+      }
       return;
     }
     if(el.dataset.collection){state.collection=el.dataset.collection;state.genre='all';return renderAndRestoreFocus(renderPresets,el,'data-collection','#preset-search');}
@@ -891,6 +950,13 @@
     const editing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
     const meta = event.ctrlKey || event.metaKey;
     const key = event.key;
+    if (state.view === 'arrangement') {
+      if (meta && key.toLowerCase() === 's' && !event.defaultPrevented) {
+        event.preventDefault();
+        $('#song-save').click();
+      }
+      return;
+    }
     if (key === 'Escape' && state.pendingPort) return setPendingPort(null);
     if (meta && key.toLowerCase() === 's') {
       event.preventDefault();
@@ -936,12 +1002,21 @@
     }
   });
   window.addEventListener('resize',()=>{if(state.view==='studio'){resizeCanvas();drawCables();}});
+  window.addEventListener('beforeunload', event => {
+    if (trackEdit && JSON.stringify(state.patch) !== trackEdit.initial) event.preventDefault();
+  });
   // vsf-ignore: the hero artwork is generated from the bundled preset and allowlisted hex colors.
   fillIcons();if(presets[0]){$('#hero-art').innerHTML=art(presets[0],'hero');$('#hero-preset-name').textContent=presets[0].name.toUpperCase();}renderPresets();renderHistory();save();
   window.FormantUI = Object.freeze({
     getPatch:()=>clone(state.patch), getView:()=>state.view, loadPreset, setView,
+    getSong:()=>arrangement?.getSong(),
     validate:()=>core.validatePatch(state.patch),
     compile:()=>core.compilePatch(state.transaction ?? state.patch, state.revision),
     eventLog:()=>playback?.eventLog() ?? null
+  });
+  arrangement = window.FormantArrangement?.mount($('#view-arrangement'), {
+    onOpenRack:openTrackRack,
+    getRackPatch:()=>clone(trackEdit?.standalone.patch ?? state.patch),
+    onPlay:()=>playback?.stop(),
   });
 })();

@@ -6,6 +6,7 @@ const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)));
 const output = join(root, '.formant-workers');
 const browserFiles = [
   'css/styles.css',
+  'css/arrangement.css',
   'js/assets/asset-store.js',
   'js/assets/asset-ui.js',
   'js/app.js',
@@ -21,6 +22,9 @@ const browserFiles = [
   'js/export/recorder.js',
   'js/export/wav-encoder.js',
   'js/music/timeline.js',
+  'js/music/song.js',
+  'js/music/song-audio.js',
+  'js/music/arrangement-ui.js',
   'js/audio/audio-engine.js',
   'js/audio/advanced-adapter.js',
   'js/audio/analyser-ui.js',

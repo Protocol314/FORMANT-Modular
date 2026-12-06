@@ -32,12 +32,13 @@
           options.context = new root.AudioContext({latencyHint:options.latencyHint, sinkId:{type:'none'}});
         }
         const tone = new api.Context(options);
-        api.setContext(tone);
         const native = tone.rawContext;
         if (typeof native?.addEventListener !== 'function') throw new Error('이 브라우저에서 Web Audio를 사용할 수 없습니다.');
         live = {tone, native};
         native.addEventListener('statechange', onStateChange);
       }
+      // The arrangement and standalone preview each have an owned context.
+      api.setContext(live.tone);
       if (live.native.state === 'running') return Promise.resolve(live);
 
       const session = live;
