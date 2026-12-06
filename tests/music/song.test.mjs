@@ -253,6 +253,23 @@ test('splitting notes preserves held lengths and repeating makes independent adj
   assert.deepEqual(snapshot(source), original);
 });
 
+test('quantizing a selection uses clip-local sixteenths and preserves note values and lengths', () => {
+  const source = score(), track = source.tracks[0], clip = track.clips[0];
+  const notes = [
+    {tick:59, durationTicks:97, pitch:57, velocity:.8},
+    {tick:66, durationTicks:111, pitch:60, velocity:.6},
+    {tick:181, durationTicks:120, pitch:64, velocity:.75},
+    {tick:1351, durationTicks:89, pitch:69, velocity:.9},
+  ];
+  clip.notes = snapshot(notes);
+  songs.quantizeNotes(source, track.id, clip.id, [0, 1, 3]);
+  assert.deepEqual(snapshot(clip.notes), [0,120,181,1320].map((tick, index) => ({...notes[index],tick})));
+  const original = snapshot(source);
+  assert.throws(() => songs.quantizeNotes(source, track.id, clip.id, [0,4]), /양자화/);
+  assert.deepEqual(snapshot(source), original);
+  assert.doesNotThrow(() => songs.compile(source));
+});
+
 test('audio split preserves source offset and fades between tempo changes', async () => {
   const source = score();
   const asset = await songs.assetFromFile(new File([wav(144000)], 'Three seconds.wav'));
@@ -287,6 +304,36 @@ test('audio split preserves source offset and fades between tempo changes', asyn
   const before = snapshot(source);
   assert.throws(() => songs.splitClip(source, audio.id, padded.id, padded.startTick + 3500, 'late'), /원본/);
   assert.deepEqual(snapshot(source), before);
+});
+
+test('waveform trim keeps the same source time and existing fade across a tempo change', async () => {
+  const source = score();
+  const asset = await songs.assetFromFile(new File([wav(144000)], 'Three seconds.wav'));
+  source.assets.push(asset);
+  const clip = {id:'audio-clip',name:'클립',startTick:30240,lengthTicks:1920,assetId:asset.id,offsetSeconds:.125};
+  const next = {...clip,id:'next',startTick:32160};
+  const audio = {id:'audio',name:'오디오',type:'audio',clips:[clip,next]};
+  source.tracks.push(audio);
+  songs.setClipFades(source, audio.id, clip.id, 1440, 240);
+  const before = snapshot(source);
+  const originalEnvelope = before.tracks.at(-1).clips[0].gainEnvelope;
+  const originalClock = songs.compile(source);
+  const trimmed = songs.trimAudioClip(source, audio.id, clip.id, 720, 1776);
+  assert.deepEqual([trimmed.startTick,trimmed.lengthTicks,trimmed.offsetSeconds], [30960,1056,.9375]);
+  assert.equal(trimmed.assetId, asset.id);
+  assert.deepEqual(snapshot(source.assets), before.assets);
+  assert.deepEqual(snapshot(audio.clips[1]), before.tracks.at(-1).clips[1]);
+  const compiled = songs.compile(source);
+  const sourceOrigin = (clock, item) => clock.tickToSeconds(item.startTick) - item.offsetSeconds;
+  assert.equal(sourceOrigin(originalClock, before.tracks.at(-1).clips[0]), sourceOrigin(compiled, trimmed));
+  for (const tick of [720, 851, 1440, 1680, 1776]) {
+    assert.ok(Math.abs(songs.gainAt(originalEnvelope, tick) - songs.gainAt(trimmed.gainEnvelope, tick - 720)) < 1e-12);
+  }
+  const after = snapshot(source);
+  assert.throws(() => songs.trimAudioClip(source, audio.id, clip.id, 50, 50), /범위/);
+  assert.deepEqual(snapshot(source), after);
+  const reopened = await songs.readProject(new File([JSON.stringify(compiled.song)], 'trimmed.song.json'));
+  assert.deepEqual(snapshot(reopened), snapshot(compiled.song));
 });
 
 test('metadata plus encoded audio fits the reopen limit in UTF-8 bytes', () => {

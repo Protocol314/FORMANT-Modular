@@ -69,8 +69,10 @@
             <label><input type="checkbox" id="song-loop-enabled"> 루프</label>
             <label>시작 <input type="number" id="song-loop-start" min="1" value="1"></label>
             <label>끝 <input type="number" id="song-loop-end" min="1" value="32"></label>
+            <label class="song-count-in"><input type="checkbox" id="song-record-count-in" checked> 1마디 카운트인</label>
           </div>
           <label class="song-bars-label">전체 마디 <input type="number" id="song-bars" min="1" value="32"></label>
+          <p class="song-status song-record-phase" id="song-record-phase" role="status" data-phase="idle"></p>
           <div class="song-record-keys" id="song-record-keys" hidden>
             <p>건반을 누르거나 표시된 컴퓨터 키로 연주하세요.</p>
             <div class="song-record-pads" id="song-record-pads" role="group" aria-label="녹음 건반"></div>
@@ -170,6 +172,16 @@
                 <button type="button" class="button secondary compact" id="song-repeat-clip">반복 배치</button>
               </div>
             </div>
+            <form class="song-form song-clip-tools" id="song-trim-form" hidden aria-label="오디오 파형 트림">
+              <canvas class="song-trim-waveform song-span" id="song-trim-waveform" width="720" height="112"
+                role="img" aria-label="선택한 오디오 클립의 파형과 유지 범위" aria-describedby="song-trim-status"></canvas>
+              <p class="song-trim-status song-span" id="song-trim-status" role="status"></p>
+              <label>유지 시작 (클립 틱) <input id="song-trim-start" type="number" min="0" step="1" required></label>
+              <label>유지 끝 (클립 틱) <input id="song-trim-end" type="number" min="1" step="1" required></label>
+              <div class="song-controls song-span">
+                <button class="button secondary compact" id="song-apply-trim">트림 적용</button>
+              </div>
+            </form>
             <form class="song-form song-clip-tools" id="song-fade-form" hidden>
               <label>페이드 인 (틱) <input type="number" id="song-fade-in" min="0" step="1" required></label>
               <label>페이드 아웃 (틱) <input type="number" id="song-fade-out" min="0" step="1" required></label>
@@ -211,7 +223,11 @@
         </div>
         <section class="song-section song-piano" id="song-piano" hidden aria-label="피아노롤">
           <div class="song-timeline-top"><h2>피아노롤</h2><p id="song-piano-name"></p></div>
-          <p class="song-status" id="song-piano-help">그리드를 눌러 노트를 추가합니다. 키보드로는 방향키와 Enter를 사용합니다.</p>
+          <p class="song-status" id="song-piano-help">그리드나 방향키와 Enter로 노트를 추가합니다. Shift 또는 Ctrl/Cmd를 누른 채 클릭해 여러 노트를 선택합니다.</p>
+          <div class="song-controls song-note-tools">
+            <button type="button" class="button secondary compact" id="song-note-select-all">모든 노트 선택</button>
+            <button type="button" class="button secondary compact" id="song-note-quantize">16분음표 양자화</button>
+          </div>
           <div class="song-piano-scroll">
             <div class="song-piano-body" id="song-piano-body">
               <div class="song-keys" id="song-piano-keys" aria-hidden="true"></div>
@@ -245,6 +261,8 @@
     let recoveryLoading = true, recoveryWritable = false, savingRecovery = false, pendingRecovery = null;
     let recoveryReady;
     let selectedTrack = null, selectedClip = null, selectedNote = null, cursorTick = 0;
+    const selectedNotes = new Set();
+    let trimView = null, trimAsset = null, trimResult = null, trimLoading = false, trimDrag = null;
     let cursor = {pitch:60, tick:0}, pianoClip = null, frame = 0, busy = '';
     let importTrack = null, fileRequest = 0, playRequest = 0, pausedLoop;
     let recording = null, exportJob = null;
@@ -254,8 +272,12 @@
     let audio;
     audio = root.FormantSongAudio.create({onStateChange: state => {
       if (!audio) return;
+      const startingLoop = recording?.loop && state.state === 'playing' && !recording.started;
+      if (startingLoop) recording.started = true;
       updateTransport(state);
-      if (state.state === 'ended' && recording) void finishRecording();
+      if (recording?.loop) {
+        if (startingLoop && hasRecordKeys()) $('#song-record-pads').firstElementChild.focus({preventScroll:true});
+      } else if (state.state === 'ended' && recording) void finishRecording();
     }});
     const currentTrack = () => compiled.song.tracks.find(track => track.id === selectedTrack);
     const currentClip = () => currentTrack()?.clips.find(clip => clip.id === selectedClip);
@@ -330,14 +352,14 @@
       return Boolean(recording) || busy === 'capture' || busy === 'finish-take';
     }
 
-    function replaceSong(next, changed, mixOnly = false) {
-      if (['playing','paused','loading'].includes(audio.position().state) && !(mixOnly && audio.applyCompiledMix(next))) {
+    function replaceSong(next, changed, {mixOnly = false, metadataOnly = false} = {}) {
+      if (!metadataOnly && ['playing','paused','loading'].includes(audio.position().state) && !(mixOnly && audio.applyCompiledMix(next))) {
         cursorTick = audio.position().tick;
         void Promise.resolve(audio.stop()).catch(handleError);
         if (mixOnly) report('신호 경로가 바뀌어 재생을 정지했습니다. 다음 재생부터 적용됩니다.', false, '#song-mix-status');
         else report('변경된 편곡은 다음 재생부터 적용됩니다.');
       }
-      if (exportJob || exportResults.childElementCount) invalidateExport('편곡이 바뀌었습니다. WAV를 다시 만드세요.');
+      if (!metadataOnly && (exportJob || exportResults.childElementCount)) invalidateExport('편곡이 바뀌었습니다. WAV를 다시 만드세요.');
       compiled = next;
       dirty = changed;
       if (mixOnly) {
@@ -349,7 +371,7 @@
       }
     }
 
-    function edit(mutator, mixOnly = false) {
+    function edit(mutator, {mixOnly = false, metadataOnly = false} = {}) {
       try {
         if (recoveryLoading) return false;
         if (takePending()) throw new Error('녹음이나 캡처가 끝난 뒤 편곡을 변경하세요.');
@@ -364,7 +386,7 @@
         const past = [...done, song];
         done = root.FormantSongRecovery?.bound({done:past, current:next.song, undone:[]}).done ?? past.slice(-20);
         undone = [];
-        replaceSong(next, true, mixOnly);
+        replaceSong(next, true, {mixOnly, metadataOnly});
         queueRecovery();
         return true;
       } catch (error) {
@@ -393,7 +415,7 @@
       const track = currentTrack() || compiled.song.tracks[0];
       selectedTrack = track?.id ?? null;
       if (!currentClip()) selectedClip = track?.clips[0]?.id ?? null;
-      if (!currentClip()?.notes?.[selectedNote]) selectedNote = null;
+      selectNoteIndices([...selectedNotes].filter(index => currentClip()?.notes?.[index]));
       cursorTick = Math.min(cursorTick, compiled.lengthTicks);
     }
 
@@ -406,13 +428,27 @@
     }
 
     function positionTick(state = audio.position()) {
-      return ['playing','paused','loading','ended'].includes(state.state) ? state.tick : cursorTick;
+      return ['playing','count-in','paused','loading','ended'].includes(state.state) ? state.tick : cursorTick;
+    }
+
+    function loopRange(forRecording = false) {
+      if (!$('#song-loop-enabled').checked) return;
+      const first = number('#song-loop-start'), last = number('#song-loop-end');
+      if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || first > last || last > compiled.song.bars) {
+        throw new Error('루프 시작과 끝 마디를 순서대로 지정하세요.');
+      }
+      if (forRecording && last - first + 1 !== 4) throw new Error('루프 녹음은 시작부터 끝까지 4마디를 지정하세요.');
+      return {startTick:compiled.barStarts[first - 1], endTick:compiled.barStarts[last]};
     }
 
     function updateTransport(state = audio.position()) {
       const active = state.state === 'playing';
+      const countIn = state.state === 'count-in';
       const tick = positionTick(state);
       const armed = Boolean(recording);
+      const loop = $('#song-loop-enabled').checked;
+      for (const selector of ['#song-loop-enabled','#song-loop-start','#song-loop-end']) $(selector).disabled = armed;
+      $('#song-record-count-in').disabled = !supportsAudio || armed || !loop;
       const lockHistory = recoveryLoading || takePending();
       $('#song-undo').disabled = lockHistory || !done.length;
       $('#song-redo').disabled = lockHistory || !undone.length;
@@ -420,23 +456,36 @@
       $('#song-timeline').style.setProperty('--song-playhead', 100 * tick / compiled.lengthTicks + '%');
       $('#song-play').disabled = !supportsAudio || armed || active || state.state === 'loading' || Boolean(busy) || !compiled.song.tracks.some(track => track.clips.length);
       $('#song-pause').disabled = !active || armed;
-      $('#song-stop').disabled = !active && !['paused','loading'].includes(state.state) && !tick;
+      $('#song-stop').disabled = !armed && !active && !['paused','loading'].includes(state.state) && !tick;
       const record = $('#song-record-notes');
       const noteArmed = recording?.type === 'notes', audioArmed = recording?.type === 'audio';
-      record.disabled = !supportsAudio || audioArmed || (!noteArmed && (Boolean(busy) || !canRecord(currentTrack())));
-      record.textContent = noteArmed ? '노트 녹음 마치기' : '노트 녹음';
+      record.disabled = !supportsAudio || recoveryLoading || audioArmed || (!noteArmed && (Boolean(busy) || !canRecord(currentTrack())));
+      record.textContent = noteArmed ? (recording.loop ? '노트 테이크 취소' : '노트 녹음 마치기') : (loop ? '노트 루프 녹음' : '노트 녹음');
       record.setAttribute('aria-pressed', String(noteArmed));
       const recordAudio = $('#song-record-audio');
-      recordAudio.disabled = !supportsAudio || noteArmed ||
-        (!audioArmed && (Boolean(busy) || !active || currentTrack()?.type !== 'rack' || $('#song-loop-enabled').checked));
-      recordAudio.textContent = audioArmed ? '오디오 녹음 마치기' : '랙 오디오 녹음';
+      recordAudio.disabled = !supportsAudio || recoveryLoading || noteArmed ||
+        (!audioArmed && (Boolean(busy) || (!active && !loop) || currentTrack()?.type !== 'rack'));
+      recordAudio.textContent = audioArmed ? (recording.loop ? '오디오 테이크 취소' : '오디오 녹음 마치기') :
+        (loop ? '랙 오디오 루프 녹음' : '랙 오디오 녹음');
       recordAudio.setAttribute('aria-pressed', String(audioArmed));
-      $('#song-record-keys').hidden = !noteArmed || !active;
+      $('#song-record-keys').hidden = !active || !hasRecordKeys() || Boolean(recording?.loop && !recording.started);
+      const phase = $('#song-record-phase');
+      const phaseName = !recording?.loop ? 'idle' : countIn ? 'count-in' : active && recording.started ? 'recording' :
+        recording.started ? 'saving' : 'preparing';
+      phase.dataset.phase = phaseName;
+      const phaseText = {
+        idle:loop ? '4마디를 지정해 새 테이크를 녹음하세요.' : '',
+        preparing:'테이크 준비 중…',
+        'count-in':'카운트인' + (state.countInBeats ? ' · ' + state.countInBeats + '박' : ''),
+        recording:'4마디 테이크 녹음 중',
+        saving:'테이크 저장 중…',
+      }[phaseName];
+      if (phase.textContent !== phaseText) phase.textContent = phaseText;
       const capture = $('#song-capture-rack');
       if (capture) capture.disabled = !supportsAudio || armed || Boolean(busy);
       exportStart.disabled = !supportsAudio || armed || Boolean(busy || exportJob) || !compiled.song.tracks.some(track => track.clips.length);
       if (state.error) report(state.error, true);
-      if (!active || host.hidden) {
+      if ((!active && !countIn) || host.hidden) {
         root.cancelAnimationFrame(frame);
         frame = 0;
       } else if (!frame) frame = root.requestAnimationFrame(updatePlayhead);
@@ -587,7 +636,7 @@
     function selectTrack(id, focus = false) {
       selectedClip = selectedTrack === id ? selectedClip : null;
       selectedTrack = id;
-      selectedNote = null;
+      selectNoteIndices([]);
       normalizeSelection();
       render();
       if (focus) focusSelection(true);
@@ -596,7 +645,7 @@
     function selectClip(track, clip, focus = false) {
       selectedTrack = track;
       selectedClip = clip;
-      selectedNote = null;
+      selectNoteIndices([]);
       render();
       if (focus) focusSelection();
     }
@@ -669,6 +718,7 @@
       form.hidden = !clip;
       $('#song-clip-tools').hidden = !clip;
       $('#song-fade-form').hidden = !clip || track.type !== 'audio';
+      renderTrim(track?.type === 'audio' ? clip : null);
       $('#song-clip-empty').hidden = Boolean(clip);
       $('#song-clip-empty').textContent = track ? '클립을 추가하면 여기에 길이와 시작점이 표시됩니다.' : '트랙을 선택하세요.';
       if (!clip) return;
@@ -700,6 +750,117 @@
       $('#song-fade-in').max = $('#song-fade-out').max = clip.lengthTicks;
       $('#song-envelope-summary').hidden = !points || (Boolean(firstUnity) &&
         [0,1].includes(points[0].gain) && [0,1].includes(points.at(-1).gain));
+    }
+
+    function renderTrim(clip) {
+      const changed = trimView?.id !== clip?.id || trimView?.assetId !== clip?.assetId ||
+        trimView?.startTick !== clip?.startTick || trimView?.lengthTicks !== clip?.lengthTicks ||
+        trimView?.offsetSeconds !== clip?.offsetSeconds;
+      trimView = clip;
+      trimAsset = clip ? compiled.song.assets.find(asset => asset.id === clip.assetId) : null;
+      $('#song-trim-form').hidden = !trimAsset;
+      if (changed) trimDrag = null;
+      if (!trimAsset) return;
+      if (changed) {
+        $('#song-trim-start').max = clip.lengthTicks - 1;
+        $('#song-trim-end').max = clip.lengthTicks;
+        setValue('#song-trim-start', 0);
+        setValue('#song-trim-end', clip.lengthTicks);
+      }
+      paintTrim();
+      if (!trimLoading && trimResult?.id !== trimAsset.id) void readTrimWave();
+    }
+
+    async function readTrimWave() {
+      trimLoading = true;
+      while (trimAsset && trimResult?.id !== trimAsset.id) {
+        const {id} = trimAsset;
+        try {
+          const bytes = await model.verifyAsset(trimAsset);
+          const Context = root.OfflineAudioContext || root.webkitOfflineAudioContext;
+          const header = root.FormantAssets.audioHeader(bytes);
+          const audio = await new Context(1, 1, header.sampleRate).decodeAudioData(bytes);
+          if (trimAsset?.id !== id) continue;
+          const channels = Array.from({length:audio.numberOfChannels}, (_, channel) => audio.getChannelData(channel));
+          const bins = Math.min(4096, audio.length);
+          const low = new Float32Array(bins), high = new Float32Array(bins);
+          for (let bin = 0; bin < bins; bin++) {
+            const start = Math.floor(bin * audio.length / bins);
+            const end = Math.floor((bin + 1) * audio.length / bins);
+            for (const channel of channels) {
+              for (let i = start; i < end; i++) {
+                if (!Number.isFinite(channel[i])) continue;
+                low[bin] = Math.min(low[bin], channel[i]);
+                high[bin] = Math.max(high[bin], channel[i]);
+              }
+            }
+          }
+          trimResult = {id, low, high, duration:audio.duration};
+        } catch {
+          if (trimAsset?.id === id) trimResult = {id};
+        }
+      }
+      trimLoading = false;
+      paintTrim();
+    }
+
+    function paintTrim() {
+      if (!trimView) return;
+      const {startTick, lengthTicks, offsetSeconds = 0} = trimView;
+      const {tickToSeconds} = compiled;
+      const sourceStart = tickToSeconds(startTick) - offsetSeconds;
+      const from = number('#song-trim-start'), to = number('#song-trim-end');
+      const valid = Number.isInteger(from) && Number.isInteger(to) && from >= 0 && to > from && to <= lengthTicks &&
+        offsetSeconds + (tickToSeconds(startTick + from) - tickToSeconds(startTick)) < trimAsset.duration;
+      $('#song-apply-trim').disabled = !valid || (from === 0 && to === lengthTicks);
+      const canvas = $('#song-trim-waveform');
+      const wave = trimResult?.id === trimAsset.id ? trimResult : null;
+      canvas.dataset.state = wave ? (wave.low ? 'ready' : 'error') : 'loading';
+      $('#song-trim-status').textContent = !valid ? '원본의 소리가 남아 있는 구간 안에서 유지 범위를 지정하세요.' :
+        !wave ? '파형을 읽는 중…' : wave.low ? '경계선을 끌거나 틱을 입력해 유지 범위를 지정하세요.' :
+          '파형을 읽을 수 없습니다. 틱으로 범위를 지정할 수 있습니다.';
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const {width, height} = canvas, mid = height / 2;
+      const startX = (Number.isFinite(from) ? Math.max(0, Math.min(lengthTicks, from)) : 0) / lengthTicks * width;
+      const endX = (Number.isFinite(to) ? Math.max(0, Math.min(lengthTicks, to)) : lengthTicks) / lengthTicks * width;
+      ctx.clearRect(0, 0, width, height);
+      ctx.fillStyle = '#38504a';
+      ctx.fillRect(0, mid, width, 1);
+      if (wave?.low) {
+        const scale = wave.low.length / wave.duration;
+        ctx.fillStyle = '#8edac9';
+        for (let x = 0; x < width; x++) {
+          const begin = Math.max(0, Math.floor((tickToSeconds(startTick + x * lengthTicks / width) - sourceStart) * scale));
+          const end = Math.min(wave.low.length, Math.ceil((tickToSeconds(startTick + (x + 1) * lengthTicks / width) - sourceStart) * scale));
+          let low = 0, high = 0;
+          for (let bin = begin; bin < end; bin++) {
+            low = Math.min(low, wave.low[bin]);
+            high = Math.max(high, wave.high[bin]);
+          }
+          if (low || high) ctx.fillRect(x, mid - Math.min(1, high) * mid, 1, (Math.min(1, high) - Math.max(-1, low)) * mid);
+        }
+      }
+      ctx.fillStyle = '#111a19b3';
+      ctx.fillRect(0, 0, startX, height);
+      ctx.fillRect(endX, 0, width - endX, height);
+      ctx.fillStyle = valid ? '#ffca9a' : '#ef948e';
+      ctx.fillRect(Math.min(width - 3, startX), 0, 3, height);
+      ctx.fillRect(Math.max(0, endX - 3), 0, 3, height);
+    }
+
+    function trimPointerTick(event) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      return Math.round((event.clientX - rect.left) / rect.width * trimView.lengthTicks);
+    }
+
+    function moveTrimPointer(event) {
+      if (!trimView || trimDrag?.pointerId !== event.pointerId) return;
+      const tick = trimPointerTick(event);
+      const start = number('#song-trim-start') || 0, end = number('#song-trim-end') || trimView.lengthTicks;
+      if (trimDrag.side === 'start') setValue('#song-trim-start', Math.max(0, Math.min(tick, end - 1)));
+      else setValue('#song-trim-end', Math.min(trimView.lengthTicks, Math.max(tick, start + 1)));
+      paintTrim();
     }
 
     function requireAutomationTargets(track, patch) {
@@ -827,7 +988,7 @@
         legend.title = track.name;
         strip.dataset.songMixTrack = track.id;
         strip.append(legend, element('small', track.type === 'rack' ? '랙' : '오디오'));
-        const change = (field, value) => edit(draft => { findTrack(draft, track.id).mix[field] = value; }, true);
+        const change = (field, value) => edit(draft => { findTrack(draft, track.id).mix[field] = value; }, {mixOnly:true});
         const toggles = element('div', undefined, 'song-mix-toggles');
         for (const [field, label] of [['mute','뮤트'], ['solo','솔로'], ['limiter','리미터']]) {
           const toggle = button(label, () => change(field, !track.mix[field]));
@@ -947,7 +1108,8 @@
       done = saved?.done ?? [];
       undone = saved?.undone ?? [];
       report('', false, '#song-mix-status');
-      selectedTrack = selectedClip = selectedNote = null;
+      selectedTrack = selectedClip = null;
+      selectNoteIndices([]);
       cursorTick = 0;
       pianoClip = null;
       void Promise.resolve(audio.stop()).catch(handleError);
@@ -984,6 +1146,18 @@
 
     const rowHeight = 19;
 
+    function selectNoteIndices(indices) {
+      selectedNotes.clear();
+      for (const index of indices) selectedNotes.add(index);
+      selectedNote = selectedNotes.size === 1 ? selectedNotes.values().next().value : null;
+    }
+
+    function selectAllNotes() {
+      const clip = currentClip();
+      selectNoteIndices(clip.notes.map((_, index) => index));
+      updateNoteFields(clip);
+    }
+
     function updateNoteFields(clip) {
       const note = clip.notes[selectedNote], pitch = note?.pitch ?? cursor.pitch;
       const tick = Math.min(clip.lengthTicks - 1, note?.tick ?? cursor.tick);
@@ -995,8 +1169,14 @@
       $('#song-note-start').max = clip.lengthTicks - 1;
       $('#song-note-length').max = clip.lengthTicks;
       $('#song-note-apply').disabled = $('#song-note-delete').disabled = !note;
+      $('#song-note-select-all').disabled = !clip.notes.length;
+      $('#song-note-select-all').setAttribute('aria-pressed', String(Boolean(clip.notes.length) && selectedNotes.size === clip.notes.length));
+      $('#song-note-quantize').disabled = selectedNotes.size === 0;
       $('#song-note-cursor').textContent = pitchName(pitch) + ' · ' + tick + '틱';
       const grid = $('#song-piano-grid');
+      for (const item of grid.children) {
+        item.setAttribute('aria-pressed', String(selectedNotes.has(Number(item.dataset.songNoteIndex))));
+      }
       grid.style.setProperty('--song-note-cursor-x', 100 * tick / clip.lengthTicks + '%');
       grid.style.setProperty('--song-note-cursor-y', (127 - pitch) * rowHeight + 'px');
     }
@@ -1011,7 +1191,7 @@
       const newView = pianoClip !== clip.id;
       if (newView) {
         pianoClip = clip.id;
-        selectedNote = null;
+        selectNoteIndices([]);
         cursor = {pitch:clip.notes[0]?.pitch ?? 60, tick:clip.notes[0]?.tick ?? 0};
       }
       if (!keys.childElementCount) for (let pitch = 127; pitch >= 0; pitch--) {
@@ -1027,15 +1207,18 @@
       grid.replaceChildren();
       for (let index = 0; index < clip.notes.length; index++) {
         const note = clip.notes[index];
-        const item = button('', () => {
-          selectedNote = index;
+        const item = button('', event => {
+          if (event.shiftKey || event.ctrlKey || event.metaKey) {
+            const selection = new Set(selectedNotes);
+            if (selection.has(index)) selection.delete(index);
+            else selection.add(index);
+            selectNoteIndices(selection);
+          } else selectNoteIndices([index]);
           cursor = {tick:note.tick, pitch:note.pitch};
-          for (const entry of grid.children) entry.setAttribute('aria-pressed', String(entry === item));
           updateNoteFields(clip);
         }, 'song-note');
         item.dataset.songNoteIndex = index;
         item.setAttribute('aria-label', pitchName(note.pitch) + ', ' + note.tick + '틱');
-        item.setAttribute('aria-pressed', String(index === selectedNote));
         item.title = pitchName(note.pitch) + ' · ' + note.tick + '틱';
         item.style.top = (127 - note.pitch) * rowHeight + 'px';
         item.style.left = 100 * note.tick / clip.lengthTicks + '%';
@@ -1051,7 +1234,7 @@
       const durationTicks = Math.min(gridTicks, clip.lengthTicks - tick);
       const index = clip.notes.length;
       if (edit(draft => { findClip(draft).notes.push({tick,pitch,durationTicks,velocity:.8}); })) {
-        selectedNote = index;
+        selectNoteIndices([index]);
         cursor = {tick,pitch};
         renderPiano();
         $('#song-piano-grid').focus({preventScroll:true});
@@ -1064,7 +1247,7 @@
       const index = add ? currentClip().notes.length : selectedNote;
       if (index === null) return;
       if (edit(draft => { findClip(draft).notes[index] = note; })) {
-        selectedNote = index;
+        selectNoteIndices([index]);
         cursor = {tick:note.tick,pitch:note.pitch};
         renderPiano();
         $('.song-piano-scroll').scrollTop = Math.max(0, (123 - note.pitch) * rowHeight);
@@ -1075,7 +1258,7 @@
       if (selectedNote === null) return;
       const index = selectedNote;
       if (edit(draft => { findClip(draft).notes.splice(index, 1); })) {
-        selectedNote = null;
+        selectNoteIndices([]);
         renderPiano();
       }
     }
@@ -1086,14 +1269,13 @@
       const clip = currentClip(), [pitch, tick] = movements[event.key];
       event.preventDefault();
       event.stopPropagation();
-      selectedNote = null;
+      selectNoteIndices([]);
       cursor.pitch = Math.max(0, Math.min(127, cursor.pitch + pitch));
       cursor.tick = Math.max(0, Math.min(clip.lengthTicks - 1, cursor.tick + tick));
       const scroll = $('.song-piano-scroll');
       const top = (127 - cursor.pitch) * rowHeight;
       if (top < scroll.scrollTop) scroll.scrollTop = top;
       else if (top + rowHeight > scroll.scrollTop + scroll.clientHeight) scroll.scrollTop = top + rowHeight - scroll.clientHeight;
-      for (const item of $('#song-piano-grid').children) item.setAttribute('aria-pressed', 'false');
       updateNoteFields(clip);
     }
 
@@ -1102,9 +1284,13 @@
       return Boolean(plan?.nodes.some(node => node.moduleId === 'note-input' && plan.activeNodeIds.includes(node.id)));
     }
 
+    function hasRecordKeys() {
+      return recording?.type === 'notes' || Boolean(recording?.keyboard);
+    }
+
     function recordKey(pitch, down, id) {
       if (down) {
-        if (recording?.type !== 'notes' || pressedNotes.has(id) || !audio.note(pitch, true, .8, id)) return;
+        if (!hasRecordKeys() || (recording.loop && !recording.started) || pressedNotes.has(id) || !audio.note(pitch, true, .8, id)) return;
         pressedNotes.set(id, pitch);
       } else {
         if (!pressedNotes.delete(id)) return;
@@ -1146,7 +1332,7 @@
         $('#song-record-pads').append(pad);
       }
       root.addEventListener('keydown', event => {
-        if (host.hidden || recording?.type !== 'notes' || event.ctrlKey || event.altKey || event.metaKey ||
+        if (host.hidden || !hasRecordKeys() || event.ctrlKey || event.altKey || event.metaKey ||
             event.target?.closest?.('input, textarea, select, [contenteditable=true]')) return;
         const index = playingKeys.indexOf(event.code.slice(3));
         if (!event.code.startsWith('Key') || index < 0) return;
@@ -1164,10 +1350,84 @@
       });
     }
 
+    async function recordLoop(type, track) {
+      let armed;
+      try {
+        const range = loopRange(true);
+        if (compiled.song.tracks.length >= model.MAX_TRACKS) {
+          throw new Error('새 테이크를 저장할 트랙 자리가 필요합니다. 최대 ' + model.MAX_TRACKS + '트랙까지 사용할 수 있습니다.');
+        }
+        const song = compiled.song;
+        const countIn = $('#song-record-count-in').checked;
+        armed = {type, track, song, loop:true, started:false, keyboard:type === 'audio' && canRecord(track)};
+        recording = armed;
+        updateTransport();
+        const group = await root.FormantAssets.hashBytes(new TextEncoder().encode(
+          [track.id,type,range.startTick,range.endTick].join(':')));
+        if (recording !== armed) return;
+        const prefix = 'loop-' + group.slice(0,24);
+        const belongs = item => item.id.startsWith(prefix + '-');
+        const archive = item => belongs(item) ? {...item,mix:{...item.mix,mute:true,solo:false}} : item;
+        await onPlay?.();
+        if (recording !== armed) return;
+        const take = await audio.recordLoop({...song, tracks:song.tracks.map(archive)},
+          {...range,trackId:track.id,kind:type,countIn});
+        if (recording !== armed) return;
+        if (type === 'notes' && !take.notes.length) return report('이 루프에는 녹음된 노트가 없습니다.');
+
+        let serial = song.tracks.filter(belongs).length + 1;
+        const nameFor = index => track.name.slice(0,90) + (type === 'notes' ? ' · 노트 테이크 ' : ' · 오디오 테이크 ') + index;
+        while (song.tracks.some(item => item.name === nameFor(serial))) serial++;
+        const name = nameFor(serial);
+        const asset = type === 'audio'
+          ? await model.assetFromFile(new File([take.blob], name + '.wav', {type:take.blob.type}))
+          : null;
+        if (recording !== armed || compiled.song !== song) return;
+        const clip = {id:newId('clip'), name, startTick:take.startTick, lengthTicks:take.lengthTicks,
+          ...(asset ? {assetId:asset.id} : {notes:take.notes})};
+        const lane = {id:newId(prefix), name, type:asset ? 'audio' : 'rack', clips:[clip], mix:{...track.mix,mute:false}};
+        if (!asset) {
+          lane.patch = track.patch;
+          if (track.automation) lane.automation = track.automation;
+        }
+        recording = null;
+        cursorTick = range.startTick;
+        if (edit(draft => {
+          draft.tracks = draft.tracks.map(archive);
+          draft.tracks.push(lane);
+          if (asset && !draft.assets.some(item => item.id === asset.id)) draft.assets.push({...asset,origin:'rack-capture'});
+        })) {
+          report(name + ' 저장됨.' + (song.tracks.some(belongs) ? ' 이전 테이크는 뮤트 상태로 보관했습니다.' : ''));
+        }
+      } catch (error) {
+        if ((!armed || recording === armed) && error.name !== 'AbortError') handleError(error);
+      } finally {
+        if (recording === armed) {
+          recording = null;
+          clearRecordKeys();
+        }
+        updateTransport();
+      }
+    }
+
+    async function cancelLoopRecording() {
+      recording = null;
+      clearRecordKeys();
+      busy = 'cancel-take';
+      try {
+        await audio.stop();
+        report('루프 테이크를 취소했습니다.');
+      } finally {
+        busy = '';
+        updateTransport();
+      }
+    }
+
     async function recordNotes() {
       if (recording?.type === 'notes') return finishRecording();
       const track = currentTrack();
       if (recording || busy || !supportsAudio || !canRecord(track)) return;
+      if ($('#song-loop-enabled').checked) return recordLoop('notes', track);
       const armed = {type:'notes', song:compiled.song, track};
       const start = Math.round(positionTick());
       recording = armed;
@@ -1191,7 +1451,9 @@
     async function recordAudio() {
       if (recording?.type === 'audio') return finishRecording();
       const track = currentTrack();
-      if (recording || busy || !supportsAudio || track?.type !== 'rack' || audio.position().state !== 'playing') return;
+      if (recording || busy || !supportsAudio || track?.type !== 'rack') return;
+      if ($('#song-loop-enabled').checked) return recordLoop('audio', track);
+      if (audio.position().state !== 'playing') return;
       const armed = {type:'audio', song:compiled.song, track};
       recording = armed;
       updateTransport();
@@ -1210,6 +1472,7 @@
     async function finishRecording() {
       const armed = recording;
       if (!armed) return;
+      if (armed.loop) return cancelLoopRecording().catch(handleError);
       recording = null;
       playRequest++;
       clearRecordKeys();
@@ -1303,15 +1566,8 @@
       try {
         busy = 'play';
         updateTransport();
-        const {barStarts, lengthTicks} = compiled;
-        let loop;
-        if ($('#song-loop-enabled').checked) {
-          const first = number('#song-loop-start'), last = number('#song-loop-end');
-          if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || first > last || last > compiled.song.bars) {
-            throw new Error('루프 시작과 끝 마디를 순서대로 지정하세요.');
-          }
-          loop = {startTick:barStarts[first - 1],endTick:barStarts[last]};
-        }
+        const {lengthTicks} = compiled;
+        const loop = loopRange();
         const loopKey = JSON.stringify(loop);
         await onPlay?.();
         if (request !== playRequest || compiled.song !== startingSong) return;
@@ -1421,7 +1677,7 @@
     ]) on(selector, 'change', event => {
       const input = event.target;
       const value = input.type === 'checkbox' ? input.checked : input.valueAsNumber;
-      if (!edit(draft => setMix(draft.mix, value), true)) renderMixer();
+      if (!edit(draft => setMix(draft.mix, value), {mixOnly:true})) renderMixer();
     });
     on('#song-export-options', 'change', () => invalidateExport());
     click('#song-export-start', () => void exportWav());
@@ -1463,11 +1719,15 @@
         draft.meters.sort((a,b) => a.bar - b.bar);
       });
     });
-    submit('#song-clip-form', () => edit(draft => {
-      const clip = findClip(draft), length = number('#song-clip-length');
-      if (length !== clip.lengthTicks) model.resizeClip(draft, selectedTrack, selectedClip, length);
-      Object.assign(clip, {name:$('#song-clip-name').value.trim(), startTick:number('#song-clip-start')});
-    }));
+    submit('#song-clip-form', () => {
+      const clip = currentClip(), startTick = number('#song-clip-start'), length = number('#song-clip-length');
+      if (!clip) return;
+      const metadataOnly = startTick === clip.startTick && length === clip.lengthTicks;
+      edit(draft => {
+        if (length !== clip.lengthTicks) model.resizeClip(draft, selectedTrack, selectedClip, length);
+        Object.assign(findClip(draft), {name:$('#song-clip-name').value.trim(), startTick});
+      }, {metadataOnly});
+    });
     click('#song-use-split-playhead', () => setValue('#song-split-tick', Math.round(positionTick())));
     click('#song-split-clip', () => {
       const id = newId('clip'), trackId = selectedTrack;
@@ -1491,6 +1751,25 @@
     submit('#song-fade-form', () => {
       if (edit(draft => model.setClipFades(draft, selectedTrack, selectedClip,
         number('#song-fade-in'), number('#song-fade-out')))) report('클립 페이드를 적용했습니다.');
+    });
+    on('#song-trim-start', 'input', paintTrim);
+    on('#song-trim-end', 'input', paintTrim);
+    on('#song-trim-waveform', 'pointerdown', event => {
+      if (!trimView || trimDrag || event.button !== 0) return;
+      const tick = trimPointerTick(event);
+      const start = number('#song-trim-start') || 0, end = number('#song-trim-end') || trimView.lengthTicks;
+      const side = Math.abs(tick - start) <= Math.abs(tick - end) ? 'start' : 'end';
+      trimDrag = {side, pointerId:event.pointerId};
+      event.currentTarget.setPointerCapture(event.pointerId);
+      moveTrimPointer(event);
+    });
+    on('#song-trim-waveform', 'pointermove', moveTrimPointer);
+    on('#song-trim-waveform', 'lostpointercapture', event => {
+      if (event.pointerId === trimDrag?.pointerId) trimDrag = null;
+    });
+    submit('#song-trim-form', () => {
+      if (edit(draft => model.trimAudioClip(draft, selectedTrack, selectedClip,
+        number('#song-trim-start'), number('#song-trim-end')))) report('오디오 원본을 보존하고 클립 범위를 적용했습니다.');
     });
     on('#song-automation-target', 'change', () => renderAutomation());
     click('#song-use-automation-playhead', () => renderAutomation(positionTick()));
@@ -1523,11 +1802,17 @@
       addGridNote(tick, pitch);
     });
     on('#song-piano-grid', 'keydown', event => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+        event.stopPropagation();
+        event.preventDefault();
+        selectAllNotes();
+        return;
+      }
       if (event.target !== event.currentTarget) {
         if (event.key === 'Delete' && event.target.dataset.songNoteIndex !== undefined) {
           event.stopPropagation();
           event.preventDefault();
-          selectedNote = Number(event.target.dataset.songNoteIndex);
+          selectNoteIndices([Number(event.target.dataset.songNoteIndex)]);
           deleteNote();
           $('#song-piano-grid').focus();
         }
@@ -1542,6 +1827,12 @@
     click('#song-note-add', () => editNote(true));
     submit('#song-note-form', () => editNote(false));
     click('#song-note-delete', deleteNote);
+    click('#song-note-select-all', selectAllNotes);
+    click('#song-note-quantize', () => {
+      if (edit(draft => model.quantizeNotes(draft, selectedTrack, selectedClip, [...selectedNotes]))) {
+        report('선택한 노트를 16분음표 격자에 맞췄습니다.');
+      }
+    });
     bindFile('#song-open-file', openProjectFile, true);
     bindFile('#song-audio-file', openAudio);
     bindFile('#song-rack-file', openRackFile);

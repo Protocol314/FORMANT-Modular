@@ -4,7 +4,10 @@
   const PCM_LIMIT = 96 * 1024 ** 2;
   const LEAD_SECONDS = .04;
   const NOTE_LEAD_SECONDS = .02;
+  const NOTE_LIMIT = 2048;
   const LOOP_LOOKAHEAD_SECONDS = .25;
+  const RECORD_LEAD_SECONDS = .1;
+  const abortRecording = () => new DOMException('녹음을 취소했습니다.', 'AbortError');
   const rackAudio = () => root.FormantAudio.rack;
   const hasNoteInput = plan => plan.nodes.some(node => node.moduleId === 'note-input' && plan.activeNodeIds.includes(node.id));
   const dbToGain = db => 10 ** (db / 20);
@@ -234,7 +237,7 @@
     return [...points.entries()];
   }
 
-  function arrange(compiled, session, mixer, prepared, window, requestedOrigin, offline) {
+  function arrange(compiled, session, mixer, prepared, window, requestedOrigin, offline, leadFrames = 0) {
     const {native} = session;
     const rate = native.sampleRate;
     const racks = [], sources = [];
@@ -293,10 +296,10 @@
 
       // Expensive graph construction finishes before assigning the common sample-clock origin.
       const origin = offline ? requestedOrigin
-        : Math.max(requestedOrigin, Math.ceil((native.currentTime + LEAD_SECONDS) * rate));
+        : Math.max(requestedOrigin, Math.ceil((native.currentTime + LEAD_SECONDS) * rate) + leadFrames);
       const timeAt = frame => (origin + frame) / rate;
       for (const {graph,bus,events,regions,usesNotes} of racks) {
-        if (usesNotes) {
+        if (usesNotes || !regions.length) {
           bus.gain.setValueAtTime(1, timeAt(0));
           bus.gain.setValueAtTime(0, timeAt(window.frames));
         } else {
@@ -336,14 +339,48 @@
     }
   }
 
+  function countInOffsets(compiled, startBar, rate) {
+    const tick = compiled.barStarts[startBar];
+    const {bpm} = compiled.song.tempos.findLast(tempo => tempo.tick <= tick);
+    const {numerator,denominator} = compiled.song.meters.findLast(meter => meter.bar <= startBar + 1);
+    const beatSeconds = 60 / bpm * 4 / denominator;
+    return Array.from({length:numerator}, (_, i) => Math.round((i - numerator) * beatSeconds * rate));
+  }
+
+  function cueCountIn(native, monitor, frames, sources) {
+    const rate = native.sampleRate;
+    for (const [i, frame] of frames.entries()) {
+      const time = frame / rate;
+      const oscillator = native.createOscillator(), envelope = native.createGain();
+      oscillator.frequency.value = i ? 1050 : 1600;
+      envelope.gain.value = 0;
+      envelope.gain.setValueAtTime(0, time);
+      envelope.gain.linearRampToValueAtTime(i ? .09 : .14, time + .003);
+      envelope.gain.linearRampToValueAtTime(0, time + .035);
+      oscillator.connect(envelope).connect(monitor);
+      oscillator.start(time);
+      oscillator.stop(time + .036);
+      sources.push({oscillator,envelope});
+    }
+  }
+
   function create({onStateChange} = {}) {
     let status = 'stopped', error = null, tick = 0, lengthTicks = 0, revision = 0;
-    let session, meter, current, take, audioTake, disposed = false;
-    const manager = root.FormantAudioContexts.create(() => {});
+    let session, meter, current, take, audioTake, loopTake, disposed = false;
+    const manager = root.FormantAudioContexts.create(() => {
+      if (loopTake?.segment && session.native.state !== 'running') {
+        loopTake.reject(new Error('오디오가 중단되어 녹음 테이크를 저장하지 못했습니다.'));
+      }
+    });
 
     function position() {
+      let countInBeats = 0;
       if (current) {
         const frame = Math.floor(session.native.currentTime * session.native.sampleRate);
+        if (status === 'count-in') {
+          const clicks = loopTake?.clicks ?? [];
+          countInBeats = Math.max(1, clicks.length - Math.max(0, clicks.findLastIndex(value => value <= frame)));
+        }
         const aligned = frame - current.latency.maxFrames;
         const segment = current.segments.findLast(part => part.origin <= aligned) ?? current.segments[0];
         if (segment) {
@@ -352,7 +389,8 @@
             current.compiled.secondsToTick((segment.window.start + offset) / session.native.sampleRate));
         }
       }
-      return {state:status, tick, lengthTicks, error, recording:Boolean(take && !take.sealed), recordingAudio:Boolean(audioTake)};
+      return {state:status, tick, lengthTicks, error, countInBeats,
+        recording:Boolean(take && !take.sealed), recordingAudio:Boolean(audioTake || loopTake?.kind === 'audio')};
     }
 
     function change(next, message = null) {
@@ -366,6 +404,11 @@
     function release() {
       if (!current) return;
       session.tone.off('tick', pump);
+      for (const {oscillator,envelope} of current.cues ?? []) {
+        oscillator.stop();
+        oscillator.disconnect();
+        envelope.disconnect();
+      }
       for (const segment of current.segments) segment.dispose();
       current.mixer.dispose();
       current = null;
@@ -380,7 +423,7 @@
     function sealTake(frame) {
       if (!take || take.sealed) return;
       const {segment, startTick, held, recorded, graph} = take;
-      const endTick = tickAtFrame(take, Math.max(frame, take.lastRelease ?? frame));
+      const endTick = take.endTick ?? tickAtFrame(take, Math.max(frame, take.lastRelease ?? frame));
       const result = [];
       function close(note, endFrame) {
         if (note.frame >= endFrame) return;
@@ -398,7 +441,8 @@
       }
       result.sort((a,b) => a.tick - b.tick);
       take.sealed = true;
-      take.result = result.length ? {trackId:take.trackId,startTick,lengthTicks:endTick-startTick,notes:result} : null;
+      take.result = result.length || take.endTick !== undefined
+        ? {trackId:take.trackId,startTick,lengthTicks:endTick-startTick,notes:result} : null;
     }
 
     function note(pitch, down, velocity = .8, id = pitch) {
@@ -440,7 +484,7 @@
     }
 
     async function startAudioTake(trackId) {
-      if (audioTake || take) throw new Error('이미 녹음 중입니다.');
+      if (audioTake || take || loopTake) throw new Error('이미 녹음 중입니다.');
       if (!current || status !== 'playing' || current.loop) throw new Error('루프를 끈 뒤 곡을 재생하고 오디오 녹음을 시작하세요.');
       const segment = current.segments[0];
       const rack = segment.racks.find(item => item.trackId === trackId);
@@ -487,9 +531,21 @@
     }
 
     function pump() {
-      if (status !== 'playing' || session.native.state !== 'running') return;
+      if (!current || session.native.state !== 'running') return;
       const rate = session.native.sampleRate;
       const frame = Math.floor(session.native.currentTime * rate);
+      const active = loopTake;
+      if (active?.segment) {
+        const {origin,end} = active.segment;
+        if (frame < origin) return;
+        if (status === 'count-in' || status === 'loading') change('playing');
+        if (loopTake === active && frame >= end && active.kind === 'notes') {
+          sealTake(end);
+          active.resolve(take.result);
+        }
+        return;
+      }
+      if (status !== 'playing') return;
       const segments = current.segments;
       position();
       while (segments.length > 1 && segments[0].end + current.latency.maxFrames <= frame) segments.shift().dispose();
@@ -509,6 +565,117 @@
         } catch (failure) {
           release();
           change('error', failure.message);
+        }
+      }
+    }
+
+    async function preparePlayback(compiled, trackId, request, pcm = false) {
+      const ready = await manager.resume();
+      if (revision !== request) return null;
+      const prepared = await prepare(ready, compiled, trackId);
+      if (revision !== request) return null;
+      if (pcm) {
+        await root.FormantRecorder.preparePcm(ready.native);
+        if (revision !== request) return null;
+      }
+      if (!meter) {
+        await rackAudio().prepareMonitor(ready);
+        if (revision !== request) return null;
+        await manager.openOutput(ready);
+        if (revision !== request) return null;
+        meter = rackAudio().monitor(ready);
+        session = ready;
+      }
+      return prepared;
+    }
+
+    function cancelLoop() {
+      if (!loopTake) return;
+      const active = loopTake;
+      loopTake = null;
+      active.recorder?.dispose();
+      active.reject(abortRecording());
+    }
+
+    async function recordLoop(song, {startTick, endTick, trackId, kind, countIn = false} = {}) {
+      if (disposed) throw new Error('곡 엔진이 종료되었습니다.');
+      if (take || audioTake || loopTake) throw new Error('이미 녹음 중입니다.');
+      const compiled = root.FormantSong.compile(song);
+      const track = compiled.tracks.find(item => item.id === trackId && item.type === 'rack');
+      if (!track?.patchPlan.activeNodeIds.length) throw new Error('Audio Out에 연결된 랙을 선택하세요.');
+      if (!['notes','audio'].includes(kind) || typeof countIn !== 'boolean') throw new Error('녹음 방식을 확인하세요.');
+      const notes = hasNoteInput(track.patchPlan);
+      const startBar = compiled.barStarts.indexOf(startTick);
+      if (startBar < 0 || endTick !== compiled.barStarts[startBar + 4] || endTick === undefined) {
+        throw new Error('4마디를 포함하는 루프의 시작과 끝을 선택하세요.');
+      }
+      if (kind === 'notes' && !notes) throw new Error('Note Input이 출력에 연결된 랙을 선택하세요.');
+
+      const request = ++revision;
+      const active = {kind, clicks:[]};
+      const completion = new Promise((resolve, reject) => { active.resolve = resolve; active.reject = reject; });
+      completion.catch(() => {});
+      loopTake = active;
+      release();
+      tick = startTick;
+      lengthTicks = compiled.lengthTicks;
+      change('loading');
+      try {
+        const pcm = kind === 'audio';
+        const prepared = await preparePlayback(compiled, trackId, request, pcm);
+        if (loopTake !== active || !prepared) throw abortRecording();
+        const {native,tone} = session;
+        const rate = native.sampleRate;
+        const window = segmentPlan(compiled, startTick, endTick, rate, trackId);
+        const frameLimit = Math.floor((root.FormantSong.MAX_AUDIO_BYTES - 44) / 4);
+        if (pcm && (window.frames > frameLimit || window.frames > root.FormantRecorder.pcmSeconds * rate)) {
+          throw new Error('녹음할 랙 오디오가 12 MiB 또는 PCM 녹음 시간 한도를 초과합니다.');
+        }
+        if (!pcm) window.tracks.find(item => item.track.id === trackId).notes = [];
+        const offsets = countIn ? countInOffsets(compiled, startBar, rate) : [];
+        const leadFrames = -(offsets[0] ?? 0) + (pcm ? Math.ceil(RECORD_LEAD_SECONDS * rate) : 0);
+        const latency = trackLatency(compiled, rate, trackId);
+        const mixer = createMixer(compiled, session, meter.bus, latency, false);
+        let segment;
+        try { segment = arrange(compiled, session, mixer, prepared, window, 0, false, leadFrames); }
+        catch (failure) { mixer.dispose(); throw failure; }
+        active.segment = segment;
+        const cues = [];
+        current = {compiled, prepared, segments:[segment], latency, mixer, cues};
+        const rack = segment.racks.find(item => item.trackId === trackId);
+        if (notes) take = {trackId,compiled,rate,segment,startTick,endTick,graph:rack.graph,
+          budget:NOTE_LIMIT, recorded:[],held:new Map(),sealed:false};
+        active.clicks = offsets.map(frame => frame + segment.origin);
+        cueCountIn(native, meter.bus, active.clicks, cues);
+        if (pcm) {
+          const recorder = root.FormantRecorder.attach(native, rack.bus, {
+            createWorkletNode:(name, options) => tone.createAudioWorkletNode(name, options),
+          });
+          active.recorder = recorder;
+          await recorder.start({mode:'pcm',format:'pcm16',frameLimit,
+            notBeforeFrame:segment.origin,endFrame:segment.end,exactRange:true});
+          if (loopTake !== active) throw abortRecording();
+          recorder.wait().then(report => {
+            const {blob,startFrame,frames,droppedFrames,partial,reason} = report;
+            if (droppedFrames || startFrame !== segment.origin || frames !== window.frames || (partial && reason !== 'limit')) {
+              throw new Error('4마디의 PCM 프레임이 모두 녹음되지 않았습니다. 다시 녹음하세요.');
+            }
+            active.resolve({blob,startTick,lengthTicks:endTick-startTick,trackId});
+          }).catch(active.reject);
+        }
+        tone.on('tick', pump);
+        if (countIn) change('count-in');
+        pump();
+        const result = await completion;
+        tick = endTick;
+        return result;
+      } finally {
+        if (loopTake === active) {
+          loopTake = null;
+          active.recorder?.dispose();
+          take = null;
+          release();
+          change('stopped');
         }
       }
     }
@@ -560,13 +727,14 @@
         const track = compiled.tracks.find(track => track.id === recordTrackId && track.type === 'rack');
         if (!track || !hasNoteInput(track.patchPlan)) throw new Error('Note Input이 출력에 연결된 랙을 선택하세요.');
         if (loop) throw new Error('노트 녹음 중에는 루프를 끄세요.');
-        const budget = 2048 - track.clips.reduce((total, clip) => total + clip.notes.length, 0);
+        const budget = NOTE_LIMIT - track.clips.reduce((total, clip) => total + clip.notes.length, 0);
         if (budget < 1 || track.clips.length >= 96) throw new Error('노트를 녹음할 클립이나 이벤트 공간이 부족합니다.');
         startTick = Math.round(startTick);
         armed = {trackId:recordTrackId,budget};
       }
       range(compiled, startTick, loop);
       const request = ++revision;
+      cancelLoop();
       take = null;
       discardAudioTake();
       release();
@@ -574,18 +742,8 @@
       lengthTicks = compiled.lengthTicks;
       change('loading');
       try {
-        const ready = await manager.resume();
-        if (revision !== request) return position();
-        const prepared = await prepare(ready, compiled, recordTrackId);
-        if (revision !== request) return position();
-        if (!meter) {
-          await rackAudio().prepareMonitor(ready);
-          if (revision !== request) return position();
-          await manager.openOutput(ready);
-          if (revision !== request) return position();
-          meter = rackAudio().monitor(ready);
-          session = ready;
-        }
+        const prepared = await preparePlayback(compiled, recordTrackId, request);
+        if (!prepared) return position();
         return run(compiled, prepared, startTick, loop, 'playing', armed);
       } catch (failure) {
         if (revision !== request) return position();
@@ -596,7 +754,7 @@
     }
 
     async function pause() {
-      if ((take && !take.sealed) || audioTake) throw new Error('일시 정지하기 전에 녹음 테이크를 적용하세요.');
+      if ((take && !take.sealed) || audioTake || loopTake) throw new Error('일시 정지하기 전에 녹음 테이크를 적용하세요.');
       if (status !== 'playing') return position();
       const request = ++revision;
       await manager.suspend();
@@ -615,6 +773,7 @@
 
     function stop() {
       revision++;
+      cancelLoop();
       take = null;
       discardAudioTake();
       release();
@@ -623,7 +782,7 @@
     }
 
     async function seek(nextTick) {
-      if ((take && !take.sealed) || audioTake) throw new Error('탐색하기 전에 녹음 테이크를 적용하세요.');
+      if ((take && !take.sealed) || audioTake || loopTake) throw new Error('탐색하기 전에 녹음 테이크를 적용하세요.');
       if (!Number.isFinite(nextTick) || nextTick < 0) throw new Error('곡의 재생 위치가 올바르지 않습니다.');
       const target = Math.min(nextTick, lengthTicks || nextTick);
       if (current && ['playing','paused'].includes(status)) {
@@ -735,7 +894,7 @@
     }
 
     return Object.freeze({
-      play, pause, resume, stop, seek, position, render, dispose, note, finishNotes, captureRack, startAudioTake, finishAudioTake,
+      play, pause, resume, stop, seek, position, render, dispose, note, finishNotes, captureRack, startAudioTake, finishAudioTake, recordLoop,
       applyCompiledMix, applyMix: song => applyCompiledMix(root.FormantSong.compile(song)),
       measureOutput: () => meter?.measure() ?? {peak:0,rms:0,sampleRate:null},
     });

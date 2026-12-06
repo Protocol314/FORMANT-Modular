@@ -136,13 +136,15 @@
       await preparePcm(native);
       if (take !== op) throw abortError();
       if (native.state !== 'running') throw new Error('오디오가 중단되어 녹음을 시작할 수 없습니다.');
-      op.startFrame = Math.max(op.notBeforeFrame, Math.ceil((native.currentTime + captureLead) * sampleRate));
+      const earliest = Math.ceil((native.currentTime + captureLead) * sampleRate);
+      if (op.exactRange && earliest > op.notBeforeFrame) throw new Error('루프 시작까지 PCM 녹음을 준비하지 못했습니다.');
+      op.startFrame = Math.max(op.notBeforeFrame, earliest);
       op.maxFrames = Math.min(Math.floor(pcmSeconds * sampleRate), op.frameLimit, op.endFrame - op.startFrame);
       if (op.maxFrames < 1) throw new Error('곡에 녹음할 오디오 시간이 남아 있지 않습니다.');
       root.FormantWav.estimate(op.maxFrames, sampleRate, op.format);
       const options = {numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[1], channelCount:2,
         channelCountMode:'explicit', channelInterpretation:'speakers',
-        processorOptions:{maxFrames:op.maxFrames, chunkFrames}};
+        processorOptions:{maxFrames:op.maxFrames, chunkFrames, notBeforeFrame:op.exactRange ? op.startFrame : 0}};
       const node = createWorkletNode ? createWorkletNode('formant-pcm-tap', options)
         : new root.AudioWorkletNode(native, 'formant-pcm-tap', options);
       op.node = node;
@@ -160,8 +162,13 @@
       node.onprocessorerror = () => settle(op, new Error('PCM 녹음 Worklet에 오류가 발생했습니다.'));
       bus.connect(node);
       node.connect(native.destination);
-      op.capture.setValueAtTime(1, op.startFrame / sampleRate);
-      if (Number.isFinite(op.endFrame)) op.capture.setValueAtTime(0, op.endFrame / sampleRate);
+      if (op.exactRange) {
+        // The tap gates on currentFrame and stops after maxFrames, without converting either edge to seconds.
+        op.capture.value = 1;
+      } else {
+        op.capture.setValueAtTime(1, op.startFrame / sampleRate);
+        if (Number.isFinite(op.endFrame)) op.capture.setValueAtTime(0, op.endFrame / sampleRate);
+      }
     }
 
     function completeQuick(op) {
@@ -224,16 +231,18 @@
       }
     }
 
-    async function start({mode = 'quick', format = 'pcm24', mimeType, frameLimit = Infinity, notBeforeFrame = 0, endFrame = Infinity} = {}) {
+    async function start({mode = 'quick', format = 'pcm24', mimeType, frameLimit = Infinity,
+      notBeforeFrame = 0, endFrame = Infinity, exactRange = false} = {}) {
       if (disposed || take) throw new Error('이미 진행 중인 녹음이 있습니다.');
       if (native.state !== 'running') throw new Error('패치 재생을 시작한 뒤 녹음하세요.');
       if (mode !== 'quick' && mode !== 'pcm') throw new RangeError('지원하지 않는 녹음 방식입니다.');
       if (!Number.isSafeInteger(notBeforeFrame) || notBeforeFrame < 0 ||
-          [frameLimit,endFrame].some(value => value !== Infinity && (!Number.isSafeInteger(value) || value < 1))) {
+          [frameLimit,endFrame].some(value => value !== Infinity && (!Number.isSafeInteger(value) || value < 1)) ||
+          (exactRange && (mode !== 'pcm' || !Number.isSafeInteger(endFrame) || endFrame <= notBeforeFrame))) {
         throw new RangeError('녹음 프레임 한도가 올바르지 않습니다.');
       }
       const op = {mode, format, phase:'preparing', chunks:[], progress:0, bytes:0, received:0,
-        frameLimit,notBeforeFrame,endFrame,controller:new AbortController()};
+        frameLimit,notBeforeFrame,endFrame,exactRange,controller:new AbortController()};
       op.done = new Promise((resolve, reject) => { op.resolve = resolve; op.reject = reject; });
       op.done.catch(() => {});
       take = op;
@@ -261,14 +270,19 @@
       }
     }
 
-    async function stop() {
+    async function wait() {
       const op = take;
       if (!op || op.phase === 'preparing') throw new Error('저장할 녹음이 없습니다.');
-      requestStop(op);
       try { return await op.done; }
       finally {
         if (take === op) { take = null; notify(); }
       }
+    }
+
+    async function stop() {
+      if (!take || take.phase === 'preparing') throw new Error('저장할 녹음이 없습니다.');
+      requestStop(take);
+      return wait();
     }
 
     function cancel() {
@@ -284,8 +298,8 @@
     }
 
     function dispose() { disposed = true; cancel(); }
-    return Object.freeze({start, stop, cancel, dispose, status});
+    return Object.freeze({start, stop, wait, cancel, dispose, status});
   }
 
-  root.FormantRecorder = Object.freeze({attach, quickSeconds, pcmSeconds});
+  root.FormantRecorder = Object.freeze({attach, preparePcm, quickSeconds, pcmSeconds});
 })(globalThis);

@@ -354,11 +354,47 @@
     return left.gain * (1 - mix) + right.gain * mix;
   }
 
+  function sliceEnvelope(envelope, from, to) {
+    const middle = envelope.filter(point => point.tick > from && point.tick < to)
+      .map(point => ({...point, tick:point.tick - from}));
+    return [{tick:0,gain:gainAt(envelope, from)}, ...middle, {tick:to - from,gain:gainAt(envelope, to)}];
+  }
+
   function findClip(draft, trackId, clipId) {
     const track = draft.tracks.find(item => item.id === trackId);
     const index = track?.clips.findIndex(item => item.id === clipId) ?? -1;
     requireValue(index >= 0, '편집할 클립을 찾을 수 없습니다.');
     return {track, index, clip:track.clips[index]};
+  }
+
+  function quantizeNotes(draft, trackId, clipId, indices) {
+    const {track, clip} = findClip(draft, trackId, clipId);
+    requireValue(track.type === 'rack' && list(indices, 1, clip.notes.length) &&
+      indices.every(index => integer(index, 0, clip.notes.length - 1)), '양자화할 노트를 선택하세요.');
+    const grid = PPQ / 4;
+    for (const index of new Set(indices)) {
+      const note = clip.notes[index];
+      const lastGrid = Math.floor((clip.lengthTicks - note.durationTicks) / grid);
+      note.tick = Math.min(lastGrid, Math.round(note.tick / grid)) * grid;
+    }
+    return clip;
+  }
+
+  function trimAudioClip(draft, trackId, clipId, from, to) {
+    const {track, clip} = findClip(draft, trackId, clipId);
+    requireValue(track.type === 'audio' && integer(from, 0, clip.lengthTicks - 1) &&
+      integer(to, from + 1, clip.lengthTicks), '클립 안에서 유지할 오디오 범위를 지정하세요.');
+    if (from === 0 && to === clip.lengthTicks) return clip;
+    const {tickToSeconds} = tempoClock(draft.tempos, measureBars(draft.bars, draft.meters).at(-1));
+    const start = clip.startTick + from;
+    const offset = (clip.offsetSeconds ?? 0) + (tickToSeconds(start) - tickToSeconds(clip.startTick));
+    const asset = draft.assets.find(item => item.id === clip.assetId);
+    requireValue(asset && offset < asset.duration, '원본의 소리가 끝나는 지점 이전에서 트림을 시작하세요.');
+    if (from) clip.offsetSeconds = offset;
+    if (clip.gainEnvelope) clip.gainEnvelope = sliceEnvelope(clip.gainEnvelope, from, to);
+    clip.startTick = start;
+    clip.lengthTicks = to - from;
+    return clip;
   }
 
   function resizeClip(draft, trackId, clipId, lengthTicks) {
@@ -401,10 +437,8 @@
       const asset = draft.assets.find(item => item.id === clip.assetId);
       requireValue(asset && second.offsetSeconds < asset.duration, '원본의 소리가 끝나는 지점 이전에서 분할하세요.');
       if (clip.gainEnvelope) {
-        const gain = gainAt(clip.gainEnvelope, tick);
-        first.gainEnvelope = [...clip.gainEnvelope.filter(point => point.tick < tick), {tick,gain}];
-        second.gainEnvelope = [{tick:0,gain}, ...clip.gainEnvelope.filter(point => point.tick > tick)
-          .map(point => ({tick:point.tick - tick, gain:point.gain}))];
+        first.gainEnvelope = sliceEnvelope(clip.gainEnvelope, 0, tick);
+        second.gainEnvelope = sliceEnvelope(clip.gainEnvelope, tick, clip.lengthTicks);
       }
     }
     track.clips.splice(index, 1, first, second);
@@ -498,6 +532,6 @@
   root.FormantSong = Object.freeze({
     VERSION, PPQ, MAX_BARS, MAX_TRACKS, MAX_PROJECT_BYTES, MAX_AUDIO_BYTES,
     create, createRack, createSongMix, createTrackMix, compile, assetFromFile, assetBytes, verifyAsset, readProject,
-    automationTargets, gainAt, splitClip, repeatClip, resizeClip, setClipFades,
+    automationTargets, gainAt, quantizeNotes, trimAudioClip, splitClip, repeatClip, resizeClip, setClipFades,
   });
 })(typeof window === 'undefined' ? globalThis : window);

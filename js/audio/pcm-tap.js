@@ -4,10 +4,11 @@ class FormantPcmTap extends AudioWorkletProcessor {
     return [{name:'capture', defaultValue:0, minValue:0, maxValue:1, automationRate:'a-rate'}];
   }
 
-  constructor({processorOptions:{maxFrames, chunkFrames}}) {
+  constructor({processorOptions:{maxFrames, chunkFrames, notBeforeFrame = 0}}) {
     super();
     this.maxFrames = maxFrames;
     this.chunkFrames = chunkFrames;
+    this.notBeforeFrame = notBeforeFrame;
     this.total = 0;
     this.dropped = 0;
     this.firstFrame = 0;
@@ -50,7 +51,8 @@ class FormantPcmTap extends AudioWorkletProcessor {
     if (this.finished) return false;
     const frames = outputs[0]?.[0]?.length ?? 0;
     const left = inputs[0]?.[0], right = inputs[0]?.[1] ?? left;
-    for (let i = 0; i < frames; i++) {
+    const first = this.started ? 0 : Math.max(0, this.notBeforeFrame - currentFrame);
+    for (let i = first; i < frames; i++) {
       const on = capture[capture.length === 1 ? 0 : i] >= .5;
       if (!on) {
         if (this.started) return this.complete(null);

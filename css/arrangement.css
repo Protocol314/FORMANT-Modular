@@ -41,6 +41,8 @@
   font: 600 19px/1.2 ui-monospace, Consolas, monospace;
 }
 .song-loop { margin-inline-start: 5px; }
+.song-transport .song-record-phase { flex-basis: 100%; padding: 0; }
+.song-record-phase[data-phase=recording] { color: #ffc9bd; }
 .song-transport label { display: flex; gap: 6px; align-items: center; font-size: 13px; }
 .song-transport .song-bars-label { margin-inline-start: auto; }
 .song-transport input[type=number] { width: 62px; padding: 5px 6px; }
@@ -175,6 +177,11 @@
 .song-form label :is(input,select) { width: 100%; min-width: 0; padding-block: 6px; }
 .song-span { grid-column: 1 / -1; }
 .song-clip-tools { border-top: 1px solid var(--song-line); padding-top: 10px; }
+.song-trim-waveform {
+  display: block; width: 100%; height: 80px; background: #1d2928; border: 1px solid #435a54;
+  border-radius: 4px; touch-action: none; cursor: ew-resize;
+}
+.song-trim-status { font-size: 12px; color: #c1cdbf; }
 .song-envelope-summary { font-size: 12px; color: #cec2b0; }
 .song-point-select { padding: 2px 0; text-align: left; color: #dadfc9; font-size: 12px; }
 .song-map summary { cursor: pointer; font-weight: 650; padding: 13px; }
@@ -322,6 +329,7 @@
 .song-note[aria-pressed=true] { background: var(--accent); border-color: #ffe0c6; }
 .song-note:focus-visible { outline-offset: -2px; }
 .song-note-form { grid-template-columns: repeat(4, minmax(0, 1fr)); padding-top: 11px; }
+.song-note-tools { padding: 0 13px 9px; }
 .song-sr { clip-path: inset(50%); width: 1px; height: 1px; position: absolute; overflow: hidden; white-space: nowrap; }
 
 @media (max-width: 720px) {
